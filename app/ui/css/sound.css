@@ -87,13 +87,20 @@
 
 .at-pz .at-pgo{margin-left:auto}
 
-.at-pp{flex:1 1 120px;min-width:90px;height:22px}
+/* линейка смещения окна: отдельная строка ПОД волной, как полоса прокрутки под лентой
+   видеостенда. Высота 22 px - по руке, а не 6 px полосы: в неё попадают чаще, чем в масштаб */
+.atrim .at-pan{display:flex;align-items:center;gap:9px;font-size:12px;color:var(--muted)}
+.atrim .at-pan[hidden]{display:none}
+.atrim .at-pan>span:first-child{flex:none}
+.atrim .at-pan .at-pp{flex:1 1 auto;min-width:0;height:22px;cursor:ew-resize}
 
 .atrim .at-zoom{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--dim);font-size:12.5px}
 
-.atrim .at-zoom input[type=range]{flex:1 1 140px;min-width:110px}
+/* ползунок масштаба всегда одной ширины: ряд не должен перестраиваться от того, что
+   появилась линейка смещения или в подписи выросло число, - иначе рука уходит с рукоятки */
+.atrim .at-zoom .at-zr{flex:0 0 168px;min-width:168px;max-width:168px}
 
-.atrim .at-zl{font-weight:700;color:var(--muted)}
+.atrim .at-zl{font-weight:700;color:var(--muted);flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .atrim .at-nums{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
 

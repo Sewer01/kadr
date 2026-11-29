@@ -9,7 +9,7 @@ import { dropBox } from '../ui/slots.js';
 import { MODE_NAME, studioCaps } from '../core/modes.js';
 import { openUpscale } from './library.js';
 import { MD_ENGINE, mdStart } from './models.js';
-import { L, RM, V } from './modes.js';
+import { L, RM, V, clHeardWords } from './modes.js';
 import { afterSetup, extK, resetProgress, setStep, showSetupPane } from './setup.js';
 import { loadStatus } from './system.js';
 import { libToFile } from './workflows.js';
@@ -785,7 +785,8 @@ $('#agLib').onclick = () => {
 };
 $('#agFromLip').onclick = () => {
   if (!L.dur0) return;
-  setChatAudio(wavSlice(abuf, L.start, L.end), 'фрагмент из «Клипа»', L.len());
+  // тот же звук, что и в стенде: слова берём из поля слов «Клипа», а не слушаем заново
+  setChatAudio(wavSlice(abuf, L.start, L.end), 'фрагмент из «Клипа»', L.len(), '', clHeardWords().words);
 };
 $('#agAudioText').oninput = e => { if (AG.audio) AG.audio.text = e.target.value; };
 $('#agAttX').onclick = e => { e.preventDefault();   // the same cross as on the audio fold - and it too must not open the fold
@@ -2417,7 +2418,13 @@ export function agWireOtherWindows() {
           if (!L.dur0) { toast('Сначала загрузите аудио'); return; }
           if (await speechReady()) return;
           const piece = wavSlice(abuf, L.start, L.end), dur = Math.max(0.1, L.len());
-          const ok = await setChatAudio(piece, (typeof audioName === 'string' ? audioName : 'аудио из Клипа').replace(/\.[^.]+$/, ''), dur, 'аудио из «Клипа», тег <Audio 1>');
+          /* Слова берём из поля слов «Клипа»: там человек их уже поправил, и сценарист обязан
+             увидеть ровно эту строку, а не то, что машина услышала первым распознаванием. */
+          const cw = clHeardWords();
+          const ok = await setChatAudio(piece, (typeof audioName === 'string' ? audioName : 'аудио из Клипа').replace(/\.[^.]+$/, ''), dur, 'аудио из «Клипа», тег <Audio 1>', cw.words);
+          // язык распознавания знает только «Клип»: запись в чате создана со словами, но без языка
+          const rec = ok && !cw.words ? null : (AG.audios || []).find(x => x.where === 'аудио из «Клипа», тег <Audio 1>' && !(x.langName || x.lang));
+          if (rec && cw.lang) rec.langName = cw.lang;
           const moved = agPickTarget('lipsync');
           agGo();
           say('аудио', ok ? 1 : 0, ok ? 0 : 1, moved);

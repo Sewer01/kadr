@@ -215,34 +215,128 @@ hGripAfter(refsEl, 'h3.refh.lipsync', { h: '--tk', base: 148, min: 110, max: 420
 /* The song in «Клип» is the driving sound, not a numbered reference: a tag for it would promise
    something the mode does not do. What a person needs here is the lyric, so the song is listened to
    as soon as it lands, and the heard line becomes a chip that puts it into the text. */
-export let CL_HEARD = { name: '', text: '', lang: '', busy: false };
+export let CL_HEARD = { name: '', text: '', lang: '', busy: false, why: '', edited: false, key: '' };
 export const clEsc = s => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-export async function clipHeard(tr) {
+/* Ключ памяти слов: имя + длительность. Одного имени мало - один и тот же файл, нарезанный
+   по-разному, носит то же имя. Поле edited отличает правку человека от того, что услышала
+   машина: без него следующее распознавание затирало бы вычитанное руками молча. */
+const clKey = (nm, dur) => nm + '|' + Math.round((+dur || 0) * 10);
+const clCache = key => { try { const c = JSON.parse(localStorage.getItem('h3-cl-heard') || 'null'); return c && c.key === key ? c : null; } catch (e) { return null; } };
+const clCachePut = o => { try { localStorage.setItem('h3-cl-heard', JSON.stringify(o)); } catch (e) { } };
+/* Что знает «Клип» о словах своей песни: текст (возможно, поправленный руками) и язык.
+   Тому, кто уносит звук к сценаристу, нужны оба: без языка промпт не знает, на чём слова. */
+export const clHeardWords = () => ({ words: String(CL_HEARD.text || '').trim(), lang: CL_HEARD.lang || '' });
+/* Поправил слова здесь - правка доходит и до строки в чате: две разные строки одной песни
+   человек замечает только по готовому клипу. Чужую запись не подменяем - только эту песню. */
+function clToChat() {
+  try {
+    const list = (typeof AG !== 'undefined' && AG.audios) || [];
+    if (!list.length) return;
+    const strip = s => String(s || '').replace(/\.[^.]+$/, '').toLowerCase();
+    const a = list.find(x => /Клип/.test(x.where || '') && strip(x.name) === strip(CL_HEARD.name))
+      || list.find(x => /фрагмент из «клипа»/.test(strip(x.name)));
+    if (!a) return;
+    a.text = String(CL_HEARD.text || '').trim();
+    if (a.text) a.busy = false;
+    if (!a.langName && CL_HEARD.lang) a.langName = CL_HEARD.lang;
+    try { showAudioBox(); } catch (e) { }
+  } catch (e) { }
+}
+/* Строка слов живёт в общем слоте аудио-прибора (at-words) - ровно как у сцен Киностудии:
+   режим только кладёт туда своё поле, прибор про «Клип» ничего не знает. Слот ищем по DOM,
+   а не через lTrim: теги слов рисуются раньше, чем стенд создан, и обращение к нему на этом
+   шаге падало бы «Cannot access 'lTrim' before initialization». */
+export function clWordsPaint() {
+  const host = document.querySelector('#lTrim .at-words');
+  if (!host) return;
+  const ed = document.getElementById('aEd');
+  if (!ed || !ed.classList.contains('on') || !L.dur0) { host.hidden = true; host.innerHTML = ''; host.dataset.n = ''; return; }
+  host.hidden = false;
+  if (host.dataset.n !== CL_HEARD.name) {
+    host.dataset.n = CL_HEARD.name;
+    host.innerHTML = '<div class="hint" style="font-size:11.5px">Слова песни — можно поправить, их читает модель и их же видит сценарист</div>'
+      + '<textarea rows="1" spellcheck="false" placeholder="Слова появятся здесь, когда песня будет услышана; можно вписать свои"></textarea>'
+      + '<div class="sc-wordbtns"><button class="btn mini" type="button" data-cw="again">переслушать</button>'
+      + '<button class="btn mini" type="button" data-cw="clear">стереть слова</button></div>'
+      + '<div class="hint cl-wst" style="font-size:11.5px"></div>';
+    $('textarea', host).oninput = e => clWordsEdit(e.target.value);
+    $$('button[data-cw]', host).forEach(b => {
+      b.onclick = () => {
+        if (b.dataset.cw === 'clear') { clWordsEdit(''); toast('Слова стёрты: модель будет петь на свой слух'); return; }
+        clipHeard(lTrim, true);   // явная просьба послушать заново - она заменяет собой и правку
+      };
+    });
+  }
+  const ta = $('textarea', host);
+  if (ta && document.activeElement !== ta && ta.value !== (CL_HEARD.text || '')) ta.value = CL_HEARD.text || '';
+  if (ta) ta.disabled = !!CL_HEARD.busy;   // во время распознавания поле не пишут: его сейчас заполнят
+  const st = $('.cl-wst', host);
+  if (st) st.textContent = CL_HEARD.busy ? 'слушаю песню…'
+    : CL_HEARD.text ? (CL_HEARD.edited ? 'ваша правка: её читает модель и её же видит сценарист'
+      : 'услышано ' + CL_HEARD.text.length + ' символов' + (CL_HEARD.lang ? ' · ' + CL_HEARD.lang : '') + ' — можно поправить')
+    : 'слов не слышно: ' + (CL_HEARD.why || 'в этом аудио нет речи');
+  $$('button[data-cw]', host).forEach(b => {
+    b.disabled = !!CL_HEARD.busy;
+    if (b.dataset.cw === 'again') b.textContent = CL_HEARD.busy ? 'слушаю песню…' : 'переслушать';
+  });
+}
+/* Правка человека - единственный источник правды: отсюда слова берут плашка «вставить слова
+   песни», промпт прогона и запись в чате сценариста. */
+export function clWordsEdit(v) {
+  const text = String(v == null ? '' : v).trim();
+  CL_HEARD = { ...CL_HEARD, text, why: '', edited: true };
+  clCachePut({ key: CL_HEARD.key || clKey(CL_HEARD.name, L.dur0), name: CL_HEARD.name, text, lang: CL_HEARD.lang, edited: true });
+  clToChat();
+  refsChanged();
+  try { memSave(); } catch (e) { }
+}
+export async function clipHeard(tr, force) {
   const nm = (tr && tr.name) || '';
   if (!nm || !tr.dur0 || !tr.buf || CL_HEARD.busy) return;
-  if (CL_HEARD.name === nm && (CL_HEARD.text || !CL_HEARD.busy)) return;
-  const key = nm + '|' + Math.round(tr.dur0 * 10);
-  CL_HEARD = { name: nm, text: '', lang: '', busy: true };
+  if (!force && CL_HEARD.name === nm && (CL_HEARD.text || !CL_HEARD.busy)) return;
+  const key = clKey(nm, tr.dur0);
+  CL_HEARD = { name: nm, text: '', lang: '', busy: true, why: '', edited: false, key };
   refsChanged();
   try {
-    const known = (typeof AG !== 'undefined' && ((AG.audios || []).find(a => a.name === nm && (a.text || '').trim()))) || null;
-    if (known) { CL_HEARD = { name: nm, text: known.text.trim(), lang: known.langName || known.lang || '', busy: false }; refsChanged(); return; }
+    const keep = clCache(key);
+    /* Правка человека важнее любого распознавания: новый прогон всегда может вернуть другую
+       строку, и вычитанное руками затиралось молча. */
+    if (!force && keep && keep.edited) {
+      CL_HEARD = { name: nm, text: String(keep.text || '').trim(), lang: keep.lang || '', busy: false, why: '', edited: true, key };
+      if (!CL_HEARD.text) CL_HEARD.why = 'слова стёрты руками — нажмите «переслушать»';
+      clToChat(); refsChanged();
+      noteMsg('Клип: слова взяты из памяти (правка человека), ' + CL_HEARD.text.length + ' символов — ' + nm);
+      return;
+    }
+    const known = force ? null : ((typeof AG !== 'undefined' && ((AG.audios || []).find(a => a.name === nm && (a.text || '').trim()))) || null);
+    if (known) { CL_HEARD = { name: nm, text: known.text.trim(), lang: known.langName || known.lang || '', busy: false, why: '', edited: false, key }; refsChanged(); return; }
     /* Та же песня уже была услышана в прошлый раз: помним её слова между
        запусками. Без этой памяти каждый перезапуск программы поднимал
        распознавание заново - несколько минут свинца в процессоре молча. */
-    try {
-      const cached = JSON.parse(localStorage.getItem('h3-cl-heard') || 'null');
-      if (cached && cached.key === key && (cached.text || '').trim()) {
-        CL_HEARD = { name: nm, text: cached.text.trim(), lang: cached.lang || '', busy: false };
-        refsChanged(); return;
-      }
-    } catch (e) { }
+    if (!force && keep && (keep.text || '').trim()) {
+      CL_HEARD = { name: nm, text: keep.text.trim(), lang: keep.lang || '', busy: false, why: '', edited: false, key };
+      refsChanged();
+      noteMsg('Клип: слова взяты из памяти прошлого распознавания, ' + CL_HEARD.text.length + ' символов — ' + nm);
+      return;
+    }
     if (!AG.status || !AG.status.speech_ready) await agStatus();
-    if (!AG.status || !AG.status.speech_ready) { CL_HEARD = { name: nm, text: '', lang: '', busy: false }; refsChanged(); return; }
+    if (!AG.status || !AG.status.speech_ready) {
+      CL_HEARD = { name: nm, text: '', lang: '', busy: false, why: 'распознавание речи не готово: раздел «Сценарист», строчка «Модель сценариста»', edited: false, key };
+      noteMsg('Клип: слова не слушали — ' + CL_HEARD.why + ' — ' + nm);
+      refsChanged(); return;
+    }
     const j = await transcribeWav(wavSlice(tr.buf, 0, tr.dur0), 'auto');
-    CL_HEARD = { name: nm, text: String(j.text || '').trim(), lang: j.lang_name || j.lang || '', busy: false };
-    if (CL_HEARD.text) { try { localStorage.setItem('h3-cl-heard', JSON.stringify({ key, text: CL_HEARD.text, lang: CL_HEARD.lang })); } catch (e) { } }
-  } catch (e) { CL_HEARD = { name: nm, text: '', lang: '', busy: false }; }
+    CL_HEARD = { name: nm, text: String(j.text || '').trim(), lang: j.lang_name || j.lang || '', busy: false, why: '', edited: false, key };
+    if (CL_HEARD.text) clCachePut({ key, name: nm, text: CL_HEARD.text, lang: CL_HEARD.lang, edited: false });
+    // причину молчания ищут по журналу: без этой строки «пусто» ничем не объяснить
+    noteMsg(CL_HEARD.text ? ('Клип: услышано ' + CL_HEARD.text.length + ' символов слов' + (CL_HEARD.lang ? ' (' + CL_HEARD.lang + ')' : '') + ' — ' + nm)
+      : ('Клип: услышано 0 символов — распознавание вернуло пусто: в звуке нет слов (музыка без пения или тишина) — ' + nm));
+    if (force) clToChat();   // переслушали по просьбе: и в чате должна лежать та же строка
+  } catch (e) {
+    const m = (e && e.message) ? e.message : String(e);
+    CL_HEARD = { name: nm, text: '', lang: '', busy: false, why: 'распознавание не ответило: ' + m, edited: false, key };
+    noteMsg('Клип: распознавание слов не ответило — ' + m + ' — ' + nm);
+  }
   refsChanged();
 }
 
@@ -262,6 +356,9 @@ export function refsChanged() {
   $('#tokens').innerHTML = filled.map(n => `<button class="token" type="button">&lt;Picture ${n}&gt;</button>`).join('') + words + song;
   // референсов нет - ряда тегов нет: пустых заготовок человек просил не показывать
   { const f = $('#tokens').closest('.ta-foot'); if (f) f.hidden = !$('#tokens').children.length; }
+  /* Строка слов внутри аудио-редактора дорисовывается здесь: плашка и поле обязаны показывать
+     одну и ту же строку в один и тот же момент, иначе человек видит два разных текста. */
+  try { clWordsPaint(); } catch (e) { }
 }
 $('#tokens').onclick = e => {
   const t = e.target.closest('.token'); if (!t) return;
@@ -387,6 +484,9 @@ export function removeClipAudio() {
   setClipAudio(null, [], '');
   L.dur0 = 0; L.start = 0; L.end = 0; MEM.audio = null; aFile.value = '';
   $('#aEd').classList.remove('on'); aDrop.style.display = '';
+  // звука нет - нет и строки слов с плашкой: память слов остаётся, вернёмся к этой песне - она вернётся
+  CL_HEARD = { name: '', text: '', lang: '', busy: false, why: '', edited: false, key: '' };
+  refsChanged();
   lUpd(); memSave();
 }
 export async function loadAudio(f) {
@@ -395,6 +495,8 @@ export async function loadAudio(f) {
   await lTrim.setFile(f);
   if (!lTrim.dur0) return;                 // a file the browser cannot decode: the zone stays
   aDrop.style.display = 'none'; $('#aEd').classList.add('on');
+  // стенд показали только сейчас: строка слов появляется вместе с ним, а не с первым движком метки
+  try { clWordsPaint(); } catch (e) { }
 }
 // names the rest of the page still uses: they point at the shared editor now
 export function syncSel() {

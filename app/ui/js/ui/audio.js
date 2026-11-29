@@ -619,6 +619,12 @@ export class AudioTrimmer {
       '<button class="at-fd" type="button" data-f="r" title="Плавно стихает: полная громкость у левого маркера - тишина у правого. За краями выделенного звук не меняется."><svg viewBox="0 0 20 14" aria-hidden="true"><path d="M19 13V11h-4V8h-4V5h-4V2H1"/></svg></button>' +
       '</div>' +
       '<div class="at-ph" hidden></div></div>' +
+      /* Линейка смещения окна стоит отдельной строкой ПОД волной - так же, как у ленты
+         видеостенда есть своя полоса прокрутки под кадрами. В ряду масштаба ей не место:
+         её появление и растущая подпись перестраивали ряд, ползунок масштаба менял ширину
+         посреди перетаскивания, и рука уезжала с рукоятки. */
+      '<div class="at-pan" hidden><span>Какую часть аудио показывает волна:</span>' +
+      '<input type="range" class="at-pp" min="0" max="1000" step="1" value="0" title="Тяните, когда приближено: волна пойдёт за рукой"></div>' +
       '<div class="at-modes"><button class="on" type="button" data-m="clip" title="Выбор фрагмента: то, что выделено, пойдёт в клип">Выбор фрагмента</button>' +
       '<button type="button" data-m="cut" title="Вырезание: отметить кусок теми же маркерами, убрать его и склеить остаток">Вырезание</button>' +
       '<button type="button" data-m="fade" title="Затухание: внутри выделенного появятся две лесенки - спуск или подъём от одного маркера до другого">Затухание</button></div>' +
@@ -634,7 +640,6 @@ export class AudioTrimmer {
       '<b class="at-pzi"></b><button class="btn mini pri at-pgo" type="button" disabled>Убрать</button></div>' +
       '<div class="at-zoom"><span>Резать удобнее с приближением:</span><button class="btn mini at-zm" type="button">−</button>' +
       '<input type="range" class="at-zr" min="1" max="40" step="1" value="1"><button class="btn mini at-zp" type="button">+</button>' +
-      '<input type="range" class="at-pp" min="0" max="1000" step="1" value="0" title="Какую часть аудио показывает волна: тяните, когда приближено">' +
       '<span class="at-zl">весь фрагмент</span><button class="btn mini at-z0" type="button">Весь фрагмент</button></div>' +
       '<div class="at-nums"><label>Начало, с<input type="text" inputmode="decimal" class="at-a" placeholder="0,0" disabled></label>' +
       '<label>Конец, с<input type="text" inputmode="decimal" class="at-b" placeholder="15,0" disabled></label>' +
@@ -709,8 +714,13 @@ export class AudioTrimmer {
        остаётся, а ResizeObserver дорисует, как только блок покажут. Раньше здесь молча
        вставало 80 пикселей: волна сжималась, маркеры и руки расходились. */
     if (!box.clientWidth) return;
-    const W = box.clientWidth, H = 86;
-    this.cv.width = W * dpr; this.cv.height = H * dpr; this.cv.style.width = W + 'px'; this.cv.style.height = H + 'px';
+    const W = box.clientWidth, H = 86, key = W + 'x' + dpr;
+    /* Размеры холста пишем только когда они правда изменились: сама запись будит
+       ResizeObserver, тот зовёт _paint, тот снова меняет размеры - круг перерисовок. */
+    if (this._cvKey !== key) {
+      this._cvKey = key;
+      this.cv.width = W * dpr; this.cv.height = H * dpr; this.cv.style.width = W + 'px'; this.cv.style.height = H + 'px';
+    }
     const g = this.g; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     const [a, b] = this.view(), P = this.peaks || [], n = P.length || 1, mid = H / 2;
     g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#6d8cff';
@@ -725,8 +735,12 @@ export class AudioTrimmer {
     g.globalAlpha = 1;
     const sel = this.q('.at-sel'), px = t => this.fracAt(t) * W;
     if (this.dur0) {
-      sel.hidden = false; sel.style.left = Math.max(0, px(this.start)) + 'px';
-      sel.style.width = Math.max(0, px(this.end) - px(this.start)) + 'px';
+      /* Рамку и её ручки режем по видимому окну: когда линейка уводит окно в сторону от
+         выделенного, прежняя арифметика рисовала рамку шире самой волны, и правая ручка
+         вставала за её краем - взять её было нечем. */
+      const x0 = Math.max(0, Math.min(W, px(this.start))), x1 = Math.max(0, Math.min(W, px(this.end)));
+      sel.hidden = false; sel.style.left = x0 + 'px';
+      sel.style.width = Math.max(0, x1 - x0) + 'px';
     } else sel.hidden = true;
     // the two stairs of the fade mode stand on the edges of what is marked, not in the corner
     const fd = this.q('.at-fade');
@@ -767,15 +781,22 @@ export class AudioTrimmer {
     this.q('.at-save').disabled = !on;
     this.q('.at-und').disabled = !(on && this.buf0 && this.buf !== this.buf0);   // live only while the sound differs from the original
     const back = this.q('.at-back'); if (back) back.disabled = !(on && this.undo.length);
+    // линейка смещения - своя строка под волной, нужна только когда волна показывает не всё
+    const panRow = this.q('.at-pan');
+    if (panRow) panRow.hidden = !(on && this.zoom > 1.02);
     const pp = this.q('.at-pp');
     if (pp) {
-      pp.hidden = !(on && this.zoom > 1.02);
       const free = Math.max(1, this.dur0 - this.dur0 / this.zoom);
       const a = this.view()[0];
-      if (document.activeElement !== pp) pp.value = String(Math.round(1000 * a / free));
+      /* Рукоятку пишем только когда её не держит рука: запись значения посреди жеста и была
+         тем кругом, где ползунок спорит с пальцем. Сосредоточенный ползунок - тот же случай
+         при ходьбе с клавиатуры. */
+      if (!this._hand && document.activeElement !== pp) pp.value = String(Math.round(1000 * a / free));
       paintRange(pp);
     }
-    this.q('.at-zl').textContent = this._zinfo();
+    // подпись ставим, только если текст правда другой: каждая лишняя запись заново меняет ширину ряда
+    const zl = this.q('.at-zl'), zt = this._zinfo();
+    if (zl.textContent !== zt) zl.textContent = zt;
     const body = this.q('.at-body'), empty = this.q('.at-empty');
     if (body) body.hidden = !on;
     if (empty) empty.hidden = !!on;
@@ -1036,10 +1057,26 @@ export class AudioTrimmer {
       this.say('Пауз убрано: ' + f.length + ' · стало короче на ' + left.toFixed(1).replace('.', ',') + ' с');
     };
     this.q('.at-back').onclick = () => this.undoStep();
-    if (this.q('.at-pp')) this.q('.at-pp').oninput = e => {
-      this._pan = Math.min(1, Math.max(0, (+e.target.value || 0) / 1000));
-      paintRange(e.target); this._paint(); this.q('.at-zl').textContent = this._zinfo();
-    };
+    if (this.q('.at-pp')) {
+      const pp = this.q('.at-pp');
+      /* Флаг «рука держит линейку». Пока он стоит, программа не пишет ни значение ползунка,
+         ни подпись: именно эта запись посреди жеста замыкала круг - движение ползунка
+         обновляло окно, окно переставляло ряд, ряд двигал рукоятку, и рука ехала не туда. */
+      pp.oninput = e => {
+        this._hand = true;
+        this._pan = Math.min(1, Math.max(0, (+e.target.value || 0) / 1000));
+        paintRange(e.target);
+        this._paint();   // за каждый шаг руки - только волна; подпись и ряд ждут конца жеста
+      };
+      pp.onchange = () => {
+        this._hand = false;
+        this.q('.at-zl').textContent = this._zinfo();   // цифры окна - один раз за жест
+      };
+      pp.addEventListener('pointerdown', () => { this._hand = true; });
+      pp.addEventListener('pointerup', () => { this._hand = false; });
+      pp.addEventListener('pointercancel', () => { this._hand = false; });
+      pp.addEventListener('blur', () => { this._hand = false; });
+    }
     this.q('.at-voc').onclick = async () => {
       if (!this.dur0 || this.busy) return;
       // the model that separates a voice may be absent, or the file too long for it: the owner says
@@ -1109,8 +1146,17 @@ export class AudioTrimmer {
     this.q('.at-b').oninput = e => { if (!this.dur0) return; this.end = Math.max(Math.min(this.dur0, num(e.target.value)), this.start + .1); this._sync(); };
     this.q('.at-a').onchange = this.q('.at-b').onchange = () => this.out();
     addEventListener('resize', () => this.dur0 && this._paint());
-    // the card is hidden until «Своё аудио» chosen: the wave has to be redrawn when it gets a width
-    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this._paint()).observe(this.q('.at-wave'));
+    /* Волну перерисовываем, только когда ширина её блока правда изменилась (например,
+       карточку развернули). Прежний наблюдатель звал _paint на любую отдачу ряда, тот
+       трогал размеры холста, наблюдатель срабатывал снова - круг перерисовок. */
+    if (typeof ResizeObserver !== 'undefined') {
+      let lastW = this.q('.at-wave').clientWidth;
+      new ResizeObserver(() => {
+        const w = this.q('.at-wave').clientWidth;
+        if (w === lastW) return;
+        lastW = w; this._paint();
+      }).observe(this.q('.at-wave'));
+    }
   }
 }
 
