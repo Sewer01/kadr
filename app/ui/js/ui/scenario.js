@@ -98,6 +98,8 @@ export function putScenario(mode, text) {
        cfg.counter     - { id?, cls?, text } - счётчик справа от заголовка (символы, места);
        cfg.placeholder, cfg.text, cfg.rows, cfg.min - чем задаётся поле;
        cfg.chips       - ряд кнопок тегов: 'below' под полем, 'above' над полем, false - ряда нет;
+               в окне с двумя полями ('below') тот же ряд повторяется НАД полем сценария:
+               плашки верхнего ряда вставляют тег в сценарий, нижнего - в промт;
        cfg.chipsCls    - класс ряда тегов этого раздела (по нему раздел и рисует свои плашки);
        cfg.head, cfg.tail - разметка раздела до поля и после окна (сегменты, поля «кусов»);
        cfg.wrap        - класс обёртки поля, если разделу нужно прятать поле целиком;
@@ -149,6 +151,47 @@ export function scenarioTagRow(tokensCls, tokensId) {
   if (tokensId) chips.id = tokensId;
   row.append(chips);
   return { row, chips };
+}
+
+/* Ряд-копия над полем сценария. Раздел перерисовывает свой ряд сам - он один знает, какие
+   плашки живые, - поэтому копия не строится один раз, а повторяет оригинал при каждом
+   изменении: состав, подписи, отключённые плашки и всю видимость ряда. Клик по копии
+   вставляет тег в ТО поле, над которым ряд стоит: в сценарий, а не в промт, как нижний.
+   Класс раздела копии не даём намеренно: раздел ищет свой ряд по нему и перекрасил бы
+   копию вместо оригинала. */
+function mirrorTagRow(src, dst, field) {
+  if (!src || !dst || !field) return;
+  const row = dst.parentElement;
+  const sync = () => {
+    const kids = Array.prototype.slice.call(src.children).filter(k => k.tagName === 'BUTTON');
+    while (dst.children.length) dst.removeChild(dst.lastChild);
+    kids.forEach(b => {
+      const c = scNode('button');
+      c.type = 'button';
+      c.className = b.className;
+      c.innerHTML = b.innerHTML;
+      c.title = b.title;
+      c.disabled = !!b.disabled;
+      c.hidden = !!b.hidden;
+      c.dataset.mIdx = String(Array.prototype.indexOf.call(src.children, b));
+      dst.append(c);
+    });
+    const srcRow = src.parentElement;
+    if (row) row.hidden = !kids.some(k => !k.hidden) || !!src.hidden || !!(srcRow && srcRow.hidden);
+  };
+  sync();
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(sync).observe(src, { childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'disabled', 'title'] });
+    if (src.parentElement) new MutationObserver(sync).observe(src.parentElement, { attributes: true, attributeFilter: ['hidden'] });
+  }
+  dst.addEventListener('click', e => {
+    const c = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!c || c.disabled) return;
+    const b = src.children[+c.dataset.mIdx];
+    if (!b || b.disabled) return;
+    const tag = String((b.dataset && b.dataset.ins) || b.textContent || '').trim();
+    if (tag) insertAtCursor(field, tag);
+  });
 }
 
 export function scenarioWindow(host, cfg = {}) {
@@ -210,6 +253,11 @@ export function scenarioWindow(host, cfg = {}) {
   if (sc && cfg.mic !== false) { scButtons = scNode('div'); scButtons.className = 'field-btns'; }
   const tagRow = cfg.chips ? scenarioTagRow(cfg.chipsCls) : null;
   if (tagRow) { tokens = tagRow.chips; foot = tagRow.row; }
+  /* Второй ряд тех же плашек - над полем сценария. Раньше теги стояли только у поля промта
+     и вставлялись в него, хотя пишет человек в сценарий. Нижний ряд остаётся: в окне промта
+     тоже правят текст, и там теги нужны. Ряд над сценарием вставляет тег в сценарий. */
+  const tagTop = (sc && tagRow && cfg.chips !== 'above') ? scenarioTagRow() : null;
+  if (tagTop) tagTop.row.className = 'ta-foot sc-tags-top';
   if (!tagRow && cfg.footNote) { foot = scNode('div'); foot.className = 'ta-foot'; }
   if (foot && cfg.footNote) foot.append(scHint(cfg.footNote));
   if (cfg.generate || cfg.buttons || cfg.extra) { buttons = scNode('div'); buttons.className = 'field-btns'; }
@@ -221,6 +269,7 @@ export function scenarioWindow(host, cfg = {}) {
   if (wrap) root.append(wrap);
   if (cfg.head) into.insertAdjacentHTML('beforeend', cfg.head);
   if (tagRow && cfg.chips === 'above') { tagRow.row.style.margin = '0 0 8px'; into.append(tagRow.row); }
+  if (tagTop) into.append(tagTop.row);
   if (sc) {
     into.append(sc);
     if (scButtons) into.append(scButtons);
@@ -289,6 +338,26 @@ export function scenarioWindow(host, cfg = {}) {
     if (scButtons) scButtons.append(m); else addButton(m);
   }
 
+  /* «Скопировать в промт»: текст из «Сценария» ложится в «Промт» слово в слово - ни
+     Сценариста, ни перевода, ни правок. Стоит в ряду кнопок перед «Очистить текст»: если
+     свои слова и есть промт, их не нужно никуда перекладывать через модель. */
+  if (sc && cfg.prompt !== false && !cfg.promptless) {
+    const cp = scNode('button');
+    cp.type = 'button'; cp.className = 'btn mini sc-to-prompt';
+    cp.style.cssText = 'padding:3px 10px;font-size:12px';
+    cp.textContent = 'Скопировать в промт';
+    cp.title = 'Перенести текст из «Сценария» в «Промт» как есть: без Сценариста и без правок. Текст в «Промте» заменится этим; файлы на своих местах.';
+    cp.onclick = () => {
+      if (!sc.value.trim()) { toast('В окне «Сценарий» пока нет текста'); return; }
+      ta.value = sc.value;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      toast('Сценарий лёг в «Промт» слово в слово: текст не менялся');
+    };
+    let crow = scButtons || buttons;
+    if (!crow) { crow = scNode('div'); crow.className = 'field-btns'; buttons = crow; into.append(crow); }
+    crow.append(cp);
+  }
+
   /* Перевод промта: «как это по-русски» для человека, который пишет модели по-английски.
      Только чтение: в модель уходит текст поля, перевод никуда не подставляется. */
   let ruOut = null;
@@ -344,9 +413,12 @@ export function scenarioWindow(host, cfg = {}) {
     const br = (scButtons && scButtons.children.length ? scButtons : buttons) || null;
     if (br && br.parentElement) br.parentElement.insertBefore(tagRow.row, br.nextSibling);
   }
+  /* Копия ряда над полем сценария заводится после того, как оригинал встал на своё место:
+     слежение идёт за самим рядом плашек, а его раздел перерисовывает сколько угодно раз. */
+  if (tagTop) mirrorTagRow(tokens, tagTop.chips, sc);
 
   const api = {
-    el: root, ta, sc, scButtons, foot, tokens, buttons, counter, addButton,
+    el: root, ta, sc, scButtons, foot, tokens, tokensTop: tagTop ? tagTop.chips : null, buttons, counter, addButton,
     value: () => ta.value,
     draft: () => (sc ? sc.value : ta.value),
     setDraft: text => {

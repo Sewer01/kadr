@@ -300,6 +300,16 @@
 
 .ru-wrap>.ta-clear,.sc-tools>.ta-clear,.field-btns>.ta-clear{margin-left:auto;flex:none}
 
+/* «Скопировать в промт» - последняя кнопка перед очисткой: она прижата к правому краю ряда,
+   а «Очистить текст» идёт сразу за ней и свой отступ уже не добавляет. */
+.field-btns>.sc-to-prompt{margin-left:auto;flex:none}
+
+.field-btns>.sc-to-prompt+.ta-clear,.field-btns>.sc-to-prompt+.sw-example+.ta-clear{margin-left:10px}
+
+/* ряд плашек над полем сценария: он стоит НАД текстом, поэтому отступ у него снизу,
+   а не сверху, как у ряда под полем */
+.sc-tags-top{margin:0 0 8px}
+
 .tokens{display:flex;gap:6px;flex-wrap:wrap}
 
 .token[disabled],.token:disabled{opacity:.38;cursor:not-allowed;pointer-events:auto}
@@ -576,6 +586,9 @@
 /* Карточка «Сценарий» в студиях: одно окно текста, поле промта скрыто модулем,
    а ряд тегов показывает теги со всех сцен - писать их руками незачем. */
 .rm-scenarist .tokens.sc-src{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
+
+/* ряд над полем сценария стоит НАД текстом: верхний отступ плашек студий ему не нужен */
+.rm-scenarist .sc-tags-top .tokens.sc-src{margin-top:0}
 .rm-scenarist .sg-cap{width:100%;font-size:11.5px;color:var(--dim);margin:6px 0 0}
 .rm-scenarist textarea.sc-draft{min-height:170px}
 /* Ряд границ сцен в карточке «Сценарий»: короткие списки в одну строку. */
