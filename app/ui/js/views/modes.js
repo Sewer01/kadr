@@ -1442,9 +1442,33 @@ export function makeRefMode(cfg) {
     };
     root._recount = recount;
     root._mode = 'parts'; root._run = Math.random().toString(36).slice(2, 12);
-    const sig = c => JSON.stringify([+$('input[type=range]', c).value]);
+    /* Подпись сцены - это то, что реально уезжает в модель: секунды, текст сцены,
+       её фото и песни, общие фото героев, фон ролика и тот клип, который сцена
+       продолжает. Раньше здесь лежали только секунды: человек правил промпт или
+       менял фото, а сцена всё ещё считалась «готовой», большая кнопка её не звала,
+       а следующие сцены продолжали старый клип - и модель дорисовывала по-своему.
+       Старые проекты (подпись из одной-двух цифр) сравниваются по-прежнему, только
+       по секундам: правка их тоже сделает неготовыми, но весь фильм сам не вскроется. */
+    const sig = c => {
+      const all = $$('.sc', root), i = all.indexOf(c);
+      const ta = (c._win && c._win.ta) || $('textarea', c);
+      const nm = a => (a || []).map(x => x ? x.name + ':' + (x.size | 0) : '').join(',');
+      const shelf = $$('.ref:not(.frame):not(.own)', $('.rm-imgs', root) || root).filter(r => r._file).map(r => r._file);
+      const prev = i > 0 ? all[i - 1] : null;
+      const goOn = !!($('.sc-fresh', c) || {}).checked;
+      const line = prev && !goOn ? String((prev._done && (prev._done.id || prev._done.url)) || '') : '';
+      return JSON.stringify([+$('input[type=range]', c).value, String((ta && ta.value) || '').trim(),
+        nm(c._files), nm(c._auds), nm(shelf), nm((root._filmFiles && root._filmFiles()) || []),
+        goOn, i === 0 ? String(root._src ? (root._src.id || root._src.file || 1) : '') : line]);
+    };
     const secOf = sg => { try { const a = JSON.parse(sg); return a.length === 1 ? a[0] : a[1]; } catch { return null; } };   // old saved projects had [text, seconds, file]
-    const sigOk = c => !!c._done && String(secOf(c._done.sig)) === String(+$('input[type=range]', c).value);
+    const sigOk = c => {
+      if (!c._done) return false;
+      const got = String(c._done.sig || '');
+      if (got === sig(c)) return true;
+      try { const a = JSON.parse(got); if (Array.isArray(a) && a.length <= 2) return String(secOf(got)) === String(+$('input[type=range]', c).value); } catch (e) { }
+      return false;
+    };
     function readyUpTo() {   // how many scenes from the start are done and unchanged
       let n = 0; for (const c of $$('.sc', root)) { if (sigOk(c)) n++; else break; } return n;
     }
@@ -1454,7 +1478,7 @@ export function makeRefMode(cfg) {
         $('.sc-act', c).hidden = !parts;
         const done = sigOk(c);
         const stale = c._done && !done;
-        $('.sc-state', c).textContent = done ? ', готова, клип в Библиотеке' + (c._done.text != null && c._done.text.trim() !== $('textarea', c).value.trim() ? ' · текст изменён после генерации, клип прежний' : '') : stale ? 'длина изменена: переделайте (следующие тоже)' : i > 0 && !root._canGo(i) ? `сцена ${i} ещё не готова: эта будет сделана как новый план` : '';
+        $('.sc-state', c).textContent = done ? ', готова, клип в Библиотеке' + (c._done.text != null && c._done.text.trim() !== $('textarea', c).value.trim() ? ' · текст изменён после генерации, клип прежний' : '') : stale ? 'сцену меняли (текст, фото, длина): переделайте эту и все следующие' : i > 0 && !root._canGo(i) ? `сцена ${i} ещё не готова: эта будет сделана как новый план` : '';
         $('.sc-state', c).style.color = done ? 'var(--ok, #7bd88f)' : stale ? 'var(--pink)' : '';
         const b = $('.sc-do', c); b.disabled = false; b.style.opacity = ''; $('.sc-undo', c).hidden = !(root._undo && root._undo.length); b.textContent = done ? 'Переделать' : 'Сделать эту сцену';
         const rg = $('.sc-redogo', c); if (rg) rg.hidden = !(done && parts && i < $$('.sc', root).length - 1);
@@ -1499,7 +1523,18 @@ export function makeRefMode(cfg) {
         toast('Сцены уже делаются подряд: жду сцену ' + (root._chainPart + 1)); return;
       }
       root._chainEnd = null;
-      if (readyUpTo() >= $$('.sc', root).length) { toast('Все сцены уже сделаны. Чтобы переделать одну, нажмите «Переделать» в её карточке.'); return; }
+      if (readyUpTo() >= $$('.sc', root).length) {
+        /* Всё готово - и всё равно молчать кнопка не вправе: человек мог править
+           промпт или фото так, что подпись не изменилась, или просто захотеть
+           другую версию. Переделываем выбранную сцену, а следом за ней сами
+           встанут те, что продолжают её клип. */
+        const all = $$('.sc', root);
+        const k = root._sel != null && root._sel < all.length ? root._sel : 0;
+        all[k]._var = (all[k]._var || 0) + 1; root._chainEnd = null; root._chainPart = k; root._target = k;
+        $('.go', $('.rm-preview', root)).click();
+        toast('Сцены были готовы - переделываем сцену ' + (k + 1) + '; следом за ней пересчитаются те, что продолжают её клип.');
+        return;
+      }
       chainNext();
     };
     root._next = () => { const n = $$('.sc', root).length; return Math.min(n - 1, root._target != null ? root._target : readyUpTo()); };
@@ -4100,6 +4135,25 @@ export function makeRefMode(cfg) {
           const sPlans = sCards.map((c, i) => sceneAudioPlan(c, root._fauds || [], 10 * (i + 1),
             sCards.map((cc, j) => ({ base: 10 * (j + 1), files: cc._files || [], auds: cc._auds || [], n: j + 1 })).filter((p, j) => j !== i),
             Math.max(0, 9 - commonFilled)));
+          /* Что реально уезжает в модель по этой сцене - в журнал программы: текст,
+             foto сцены и откуда они взялись, общие фото, звук и то, продолжает ли
+             сцена чужой клип. Без этой строчки «модель что-то придумала» проверить
+             нечем: видно только результат. */
+          try {
+            const k0 = +(fd.get('part') || 0), pc = sCards[k0], pl = sPlans[k0];
+            if (pc && pl) {
+              const own = (pc._files || []).filter(Boolean).map(f => f.name);
+              const shm = $$('.ref:not(.frame):not(.own)', $('.rm-imgs', root) || root).filter(r => r._file).length;
+              noteMsg(`в модель, сцена ${k0 + 1}: ${(pl.text || '').length} симв. · фото сцены: ${own.join(', ') || 'нет'}`
+                + ((pl.borrowed || []).length ? ' · переехавшие: ' + pl.borrowed.map(b => '<Picture ' + b.tag + '> из сцены ' + b.n).join(', ') : '')
+                + ((pl.lostPics || []).length ? ' · ПОТЕРЯНЫ: ' + pl.lostPics.map(t => '<Picture ' + t + '>').join(', ') : '')
+                + ` · общих фото ${shm} · звук: ${(pl.files || []).filter(Boolean).map(f => f.name).join(', ') || 'нет'}`
+                + ' · ' + (k0 === 0 && !root._src ? 'первый план, ни от чего не продолжает'
+                  : k0 === 0 ? 'продолжает выбранное видео'
+                    : ((pc.querySelector('.sc-fresh') || {}).checked ? 'новый план, не продолжает' : 'продолжает клип сцены ' + k0))
+                + ` · ${$('input[type=range]', pc).value} с`);
+            }
+          } catch (e) { }
           /* The song's words only reach the model if they stand in the scene's text: the reference
              audio carries a voice, not a lyric. If the Agent dropped them, the program puts the heard
              words into the line it sends and says so out loud - a person must never guess that his
