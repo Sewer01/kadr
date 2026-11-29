@@ -698,8 +698,18 @@ export class AudioTrimmer {
     this.peaks = Array.from({ length: N }, (_, i) => { let m = 0; for (let j = i * step; j < (i + 1) * step; j += 16) m = Math.max(m, Math.abs(ch[j] || 0)); return m; });
     const mx = Math.max(...this.peaks) || 1; this.peaks = this.peaks.map(p => p / mx);
   }
+  /* Координаты для руки берутся у ТОГО холста, на котором нарисована волна. Блок с волной
+     имеет рамку и умеет прокручиваться по горизонтали (приближение), и если считать от
+     рамки блока, маркер едет не туда, куда указывает палец: на толщину рамки и на величину
+     прокрутки. Холст и рисуется, и двигается вместе с прокруткой - значит не врёт. */
+  _hitRect() { const c = this.cv || this.q('.at-cv'); return (c || this.q('.at-wave')).getBoundingClientRect(); }
   _paint() {
-    const box = this.q('.at-wave'), dpr = devicePixelRatio || 1, W = Math.max(80, box.clientWidth), H = 86;
+    const box = this.q('.at-wave'), dpr = devicePixelRatio || 1;
+    /* Стенд стоит в свёрнутой карточке - ширины нет и рисовать не на чём. Прежняя волна
+       остаётся, а ResizeObserver дорисует, как только блок покажут. Раньше здесь молча
+       вставало 80 пикселей: волна сжималась, маркеры и руки расходились. */
+    if (!box.clientWidth) return;
+    const W = box.clientWidth, H = 86;
     this.cv.width = W * dpr; this.cv.height = H * dpr; this.cv.style.width = W + 'px'; this.cv.style.height = H + 'px';
     const g = this.g; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     const [a, b] = this.view(), P = this.peaks || [], n = P.length || 1, mid = H / 2;
@@ -828,7 +838,7 @@ export class AudioTrimmer {
     const tick = () => {
       if (!this.src) return;
       const p = Math.min(1, (performance.now() - t0) / 1000 / Math.max(.01, this.len()));
-      this.q('.at-ph').style.left = (this.fracAt(this.start + this.len() * p) * this.q('.at-wave').clientWidth) + 'px';
+      this.q('.at-ph').style.left = (this.fracAt(this.start + this.len() * p) * ((this.cv && this.cv.clientWidth) || this.q('.at-wave').clientWidth)) + 'px';
       this.raf = requestAnimationFrame(tick);
     };
     tick(); this.q('.at-play').textContent = '❚❚';
@@ -849,7 +859,7 @@ export class AudioTrimmer {
   }
   _applyGrab() {
     const g = this._grab; if (!g || !this.dur0) return;
-    const r = this.q('.at-wave').getBoundingClientRect();
+    const r = this._hitRect();
     const v = this.tAt(Math.min(1, Math.max(0, (this._grabX - r.left) / Math.max(1, r.width))));
     if (g === 'l') this.start = Math.min(v, this.end - .1);
     else this.end = Math.max(v, this.start + .1);
@@ -866,7 +876,7 @@ export class AudioTrimmer {
     this._grabX = clientX;
     if (this.zoom > 1.02) {
       const [a0, b0] = this.view(), span = b0 - a0, free = Math.max(.001, this.dur0 - span);
-      const r = this.q('.at-wave').getBoundingClientRect();
+      const r = this._hitRect();
       const t = a0 + Math.min(1, Math.max(0, (clientX - r.left) / Math.max(1, r.width))) * span;
       const edge = span * .05, band = span * .16;   // the band where the ribbon starts to slide
       let na = a0;
@@ -902,7 +912,7 @@ export class AudioTrimmer {
   }
   _drag(e) {
     if (!this.dur0 || this._grab) return;   // while a handle is held, the wave must not restart the selection
-    const r = this.q('.at-wave').getBoundingClientRect(), px = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    const r = this._hitRect(), px = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
     const t = this.tAt(px);
     if (this._move) {                       // the whole frame follows the hand, its width is kept
       const a = Math.max(0, Math.min(this.dur0 - this._move.len, t - this._move.off));
@@ -921,7 +931,7 @@ export class AudioTrimmer {
     }
     this._sync();
     this._anchor = null;
-    const at = e => Math.min(this.dur0, Math.max(0, this.tAt(Math.min(1, Math.max(0, (e.clientX - el.getBoundingClientRect().left) / el.getBoundingClientRect().width)))));
+    const at = e => { const rr = this._hitRect(); return Math.min(this.dur0, Math.max(0, this.tAt(Math.min(1, Math.max(0, (e.clientX - rr.left) / Math.max(1, rr.width)))))); };
     // a handle is grabbed on its own: without this a press on the edge started a brand new selection,
     // and the markers could not be moved at all (that is how the LipSync panel does it too)
     this.el.querySelectorAll('.at-h').forEach(h => {
