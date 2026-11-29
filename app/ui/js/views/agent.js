@@ -34,7 +34,8 @@ export function agRefCheck(mode) {
   if (!root) return { bad: [], idle: [] };
   const fill = new Map();
   // кадры ролика - не места референсов, их в тексте нет под номерами (<Picture N>)
-  $$('label.ref:not(.frame)', root).forEach((r, j) => { if (r._file) fill.set('Picture ' + (j + 1), 'общее место ' + (j + 1)); });
+  // полки самих сцен - тоже не общие места: их номера считаются своим десятком
+  $$('label.ref:not(.frame):not(.own)', root).forEach((r, j) => { if (r._file) fill.set('Picture ' + (j + 1), 'общее место ' + (j + 1)); });
   // the single-text modes keep their media in numbered slots, not in label.ref shelves
   $$('.rm-imgs .slot', root).filter(x => x._file).forEach((r, j) => { if (!fill.has('Picture ' + (j + 1))) fill.set('Picture ' + (j + 1), 'фото ' + (j + 1)); });
   $$('.rm-auds .slot', root).filter(x => x._file).forEach((r, j) => { if (!fill.has('Audio ' + (j + 1))) fill.set('Audio ' + (j + 1), 'звук ' + (j + 1)); });
@@ -53,16 +54,28 @@ export function agRefCheck(mode) {
     (c._auds || []).forEach((f, j) => { if (f) elsewhere.set('Audio ' + (bs + j), 'песня сцены ' + (i + 1)); });
   });
   const bad = [], idle = [];
-  const one = (text, label, own) => {
+  /* Имена всех файлов, которые лежат в разделе. Нужны, чтобы не врать: после
+     повторной раскладки номер в тексте мог устареть (декада сдвинулась), а фото
+     осталось на месте - программа его подхватывает по имени, и дыры нет. */
+  const known = new Set();
+  $$('label.ref:not(.frame)', root).forEach(r => { if (r._file) known.add(r._file.name); });
+  $$('.rm-imgs .slot', root).forEach(r => { if (r._file) known.add(r._file.name); });
+  cards.forEach(c => (c._files || []).forEach(f => { if (f) known.add(f.name); }));
+  const one = (text, label, own, card) => {
     (own || []).forEach(x => { if (!named(text).has(x.tag)) idle.push(label + ': ' + x.where + ' - тег <' + x.tag + '> в тексте не назван'); });
-    named(text).forEach(tag => { if (!fill.has(tag) && !(own || []).some(x => x.tag === tag) && !elsewhere.has(tag)) bad.push(label + ': в тексте есть <' + tag + '>, а такого файла нет ни в этой, ни в других сценах'); });
+    named(text).forEach(tag => {
+      if (fill.has(tag) || (own || []).some(x => x.tag === tag) || elsewhere.has(tag)) return;
+      const nm = card && card._tagNames && card._tagNames[tag];
+      if (nm && known.has(nm)) return;   // файл на месте, уехал только номер
+      bad.push(label + ': в тексте есть <' + tag + '>, а такого файла нет ни в этой, ни в других сценах');
+    });
   };
   cards.forEach((c, i) => {
     const bs = c._baseFixed || c._base || 10 * (i + 1);
     const own = [];
     (c._files || []).forEach((f, j) => { if (f) own.push({ tag: 'Picture ' + (bs + j), where: 'фото сцены ' + (i + 1) }); });
     (c._auds || []).forEach((f, j) => { if (f) own.push({ tag: 'Audio ' + (bs + j), where: 'песня сцены ' + (i + 1) }); });
-    one(($('textarea', c) || {}).value, 'сцена ' + (i + 1), own);
+    one(($('textarea', c) || {}).value, 'сцена ' + (i + 1), own, c);
   });
   if (!cards.length) {
     const ta = root.querySelector('textarea.rm-prompt') || root.querySelector('textarea:not(.sc-draft)');
@@ -862,14 +875,33 @@ export function agWords(f, sceneNo) {
     || null;
   return hit ? { name: hit.name, sec: Math.round(hit.dur || 0), words: String(hit.text || '').trim(), lang: hit.langName || hit.lang || '' } : null;
 }
+/* «Стоп» обязан останавливать, а не объяснять, что писать ещё нельзя: нажали -
+   обрываем ответ и возвращаем кнопку в обычное вид. Если поток завис и обрыв до
+   него не дошёл, интерфейс возвращаем сами через полторы секунды: человек не
+   должен сидеть перед вечно занятым сценаристом. Набранное в поле не трогается. */
+export function agStop() {
+  if (!AG.busy) return;
+  try { AG.ctrl?.abort(); } catch (e) { }
+  setTimeout(() => {
+    if (!AG.busy) return;
+    AG.busy = false; AG.ctrl = null;
+    const b = document.getElementById('agSend'); if (b) b.textContent = 'Написать сценарий';
+    const last = AG.msgs.slice().reverse().find(m => m.role === 'assistant');
+    if (last) { last.status = null; if (!(last.content || '').trim() && !last.error) last.error = 'Остановлено'; }
+    window._agNote = '';
+    window._chipBusy?.(-1);
+    toast('Сценарист остановлен');
+    try { renderMsgs(); } catch (e) { }
+  }, 1500);
+}
 export async function agSend() {
   let text = $('#agIn').value.trim();
   if (AG.busy) {
     /* Pressing send while the agent is still writing used to kill that answer in silence: the person
        got «Остановлено» for a reply that was a second away, and the same abort was then reported by
-       both waiters. Sending something new is not a way to stop: stopping has its own empty field. */
-    if (text || AG.att.length || (AG.audios || []).length) { toast('Сценарист ещё пишет: дождитесь ответа, а остановить - пустым полем или кнопкой «Стоп»'); return; }
-    AG.ctrl?.abort(); return;
+       both waiters. Отправка нового - не способ остановить; кнопка «Стоп» для этого своя. */
+    if (text || AG.att.length || (AG.audios || []).length) { toast('Сценарист ещё пишет: набранный текст не отправляю, нажмите «Стоп» ещё раз, чтобы остановить'); return; }
+    agStop(); return;
   }
   const AUD = AG.audios || (AG.audio ? [AG.audio] : []);
   if (AUD.some(a => a.busy)) { toast('Подождите, слова из аудио ещё распознаются'); return; }
@@ -942,14 +974,23 @@ export async function agSend() {
         pictures: $$('label.ref:not(.own)', lr).map((r, j) => r._file ? '<Picture ' + (j + 1) + '>' : null).filter(Boolean),
         audios: [1, 2].map(j => ((((lr._faudRow || {}).files) || [])[j]) ? '<Audio ' + (1 + j) + '>' : null).filter(Boolean)
       } }; }
+  let watch = null, stalled = false;   // сторож молчания: см. ниже
   try {
     const r = await fetch('/api/agent/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AG.ctrl.signal,
       body: JSON.stringify({ target: AG.target, ctx, think: AG.think, editing: AG.edit, messages: AG.msgs.slice(0, -1).map(m => ({ role: m.role, content: m.content, images: m.images, frames: m.nframes || 0 })) }),
     });
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    /* Если поток молчит, кнопка не должна вечно выглядеть занятой: модель иногда
+    	замирает без единого знака, а человек сидит и ждёт. Четыре минуты тишины -
+    	обрываем сами и честно об этом говорим. */
+    let lastAt = Date.now();
+    watch = setInterval(() => {
+      if (Date.now() - lastAt > 240000) { stalled = true; try { AG.ctrl?.abort(); } catch (e) { } }
+    }, 10000);
     for (;;) {
       const { value, done } = await reader.read(); if (done) break;
+      lastAt = Date.now();
       buf += dec.decode(value, { stream: true });
       let k;
       while ((k = buf.indexOf('\n\n')) >= 0) {
@@ -964,14 +1005,17 @@ export async function agSend() {
       }
     }
   } catch (e) { if (e.name !== 'AbortError') reply.error = e.message; }
+  if (watch) clearInterval(watch);   // сторож больше не нужен
   AG.busy = false; $('#agSend').textContent = 'Написать сценарий'; reply.status = null; window._agNote = '';
   window._chipBusy?.(-1);   // та же точка, что возвращает кнопку: конец работы - конец пульса
   try { if ((reply.content || '').trim()) sessionStorage.setItem('h3-last-scenario', reply.content); } catch (e) { }
   agReturnSync();
-  if (!reply.content && !reply.error) reply.error = 'Остановлено';
+  if (!reply.content && !reply.error) reply.error = stalled ? 'Сценарист молчал без ответа четыре минуты - прервали. Попробуйте ещё раз.' : 'Остановлено';
   renderAssistant(el, reply); agStatus(); saveChat();
 }
-$('#agSend').onclick = agSend;
+/* та же кнопка в двух видах: пишет - значит «Стоп» и она только останавливает,
+   свободно - значит «Написать сценарий» и она отправляет */
+$('#agSend').onclick = () => { if (AG.busy) { agStop(); return; } return agSend(); };
 
 /* Кнопка возврата сценария. Она живёт последним ответом сценариста:
    если есть куда возвращать - она возвращает, если человек пишет с нуля

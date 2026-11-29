@@ -642,25 +642,33 @@ export function makeRefMode(cfg) {
   // one button instead of clicking every ✕ by hand: pictures, video, audio, text and scenes at once
   $('.rm-clear', root).onclick = () => {
     const ta = $('.rm-prompt', root) || root._ta;
+    /* окно «Сценарий» в студиях - не .rm-prompt: его поле живёт в карточке сценариста,
+       и общее «Очистить всё» до него не дотягивалось - текст оставался */
+    const sheet = root._srWin && root._srWin.sc;
     const files = $$('.ref.filled .x, .slot.filled .x, .drop.filled .x', root);
-    const text = (ta ? ta.value : '').trim() || (root._hasText ? root._hasText() : '');
+    const text = (ta ? ta.value : '').trim() || (sheet ? String(sheet.value || '').trim() : '') || (root._hasText ? root._hasText() : '');
     // фон ролика живёт в своём ряду, а не на плите: без учёта него кнопка отвечала «пусто», хотя трек был
     const extra = (root._filmFiles && root._filmFiles().some(Boolean)) || root._snd === 'own'
       || (cfg.swap && $$('.rm-who', root).some(w => w.value.trim()));   // в «Замене» ещё и поля «кого меняем»
     if (!files.length && !text && !extra) { toast('Здесь и так пусто'); return; }
     confirmBox(`Очистить «${cfg.title}»?`,
       `Уберём загруженное (${files.length} шт.), текст${cfg.scenes ? ', сцены и фон ролика со всеми его полями' : ''}. Видео и картинки в Библиотеке останутся.`, 'Очистить', () => {
-        files.forEach(x => x.click());
+        /* Каждый шаг сам за себя. Раньше один крестик, уронивший свою перерисовку,
+           обрывал весь список: часть убралась, а текст и сцены стояли на месте, и
+           человек дочищал их кнопками карточек. */
+        const step = fn => { try { fn(); } catch (e) { } };
+        files.forEach(x => step(() => x.click()));
         // chips and thumbnails of the reference video and audio stand in cards of their own and are
         // redrawn only by their own painter: without this the files were gone but the chips stayed
-        (root._mediaPaint || []).forEach(fn => { try { fn(); } catch (e) { } });
-        if (ta) { ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); }
-        if (root._clearScenes) root._clearScenes();
-        if (root._clearExtra) { try { root._clearExtra(); } catch (e) { } }   // фон ролика, его поля, режим счёта, волна
-        if (cfg.swap) { $$('.rm-who', root).forEach(w => { w.value = ''; }); const cu = $('.sw-cuts', root); if (cu) cu.value = ''; }
-        if (root._setSrc) root._setSrc(null);   // the "we continue a finished video" plate goes away with the rest
+        (root._mediaPaint || []).forEach(fn => step(fn));
+        if (ta) step(() => { ta.value = ''; ta.dispatchEvent(new Event('input', { bubbles: true })); });
+        if (sheet) step(() => { sheet.value = ''; sheet.dispatchEvent(new Event('input', { bubbles: true })); });
+        if (root._clearScenes) step(() => root._clearScenes());
+        if (root._clearExtra) step(() => root._clearExtra());   // фон ролика, его поля, режим счёта, волна
+        if (cfg.swap) step(() => { $$('.rm-who', root).forEach(w => { w.value = ''; }); const cu = $('.sw-cuts', root); if (cu) cu.value = ''; });
+        if (root._setSrc) step(() => root._setSrc(null));   // the "we continue a finished video" plate goes away with the rest
         root._target = null; root._chainPart = 0;
-        const prev = $('.rm-preview', root); if (prev && prev._reset) prev._reset();   // the mini preview goes empty too
+        const prev = $('.rm-preview', root); if (prev && prev._reset) step(() => prev._reset());   // the mini preview goes empty too
         toast('Раздел очищен');
       });
   };
@@ -2660,7 +2668,18 @@ export function makeRefMode(cfg) {
       $('.sc-undo', c).onclick = () => root._doUndo?.();
       $('textarea', c).addEventListener('input', () => { refreshStates(); c._counter?.(); c._paintTags?.(); });   // first the rebuild, then the count and the lock
       $('textarea', c).addEventListener('focus', e => { root._ta = e.target; c._counter?.(); });   // the row of common chips follows the scene you picked up
-      $('input[type=range]', c).oninput = recount;
+      /* Длина сцены - правка человека. Если в этот момент идёт цепочка «Сделать все
+         сцены подряд», она по своему правилу пересчитывает первую неготовую сцену:
+         стоило поменять секунды - и сцена уезжала в расчёт сама, без нажатия. Теперь
+         правка длины гасит цепочку: продолжение только с кнопки. */
+      const onDur = () => {
+        if (root._chainPart != null || root._pending) {
+          root._chainPart = null; root._chainEnd = null; root._pending = null;
+          toast('Цепочка остановлена: вы меняли сцену. Продолжить - кнопкой «Сделать все сцены».');
+        }
+        recount();
+      };
+      $('input[type=range]', c).oninput = onDur;
       /* The cross in the header emptied the text, and the labelled button under the field did the
          same: two controls for one thing, one of them silent. The cross is gone, the button stayed -
          in the row under the field, on one level with the other buttons of the field. A scene is

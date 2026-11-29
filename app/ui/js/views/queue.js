@@ -146,7 +146,16 @@ $('#qClear').onclick = () => { for (let i = QUEUE.length - 1; i >= 0; i--) if (!
 let NOTIFY_BUSY = false;
 function notifyDone() {
   const mark = document.querySelector('.brand-mark');
-  if (mark) { mark.classList.remove('work-done'); void mark.offsetWidth; mark.classList.add('work-done'); }
+  /* Вспышка - гостья на две доли: класс надо снять, иначе он остаётся на значке
+     навсегда и своя анимация перебивает пульс работы - значок перестаёт мигать
+     после первого же завершённого задания. Снимаем по концу анимации и на всякий
+     случай по таймеру. */
+  if (mark) {
+    mark.classList.remove('work-done'); void mark.offsetWidth; mark.classList.add('work-done');
+    const off = () => mark.classList.remove('work-done');
+    mark.addEventListener('animationend', off, { once: true });
+    setTimeout(off, 2200);
+  }
   try {
     const ac = setActx();
     if (ac.state === 'suspended') ac.resume();

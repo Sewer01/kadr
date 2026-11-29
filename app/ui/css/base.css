@@ -510,8 +510,9 @@ body.sys-folded .sys-body{display:none}
    когда видеокарта или процессор грузятся выше 70 %. Тихий пульс цветом,
    без рамок; по окончании работы - короткая вспышка и звуковой сигнал.
    Всё это гасится переключателем «Замечать работу программы» в Настройках. */
-.brand-mark.hot{animation:kadrhot 1.4s ease-in-out infinite}
 .brand-mark.work-done{animation:kadrflash .9s ease-out 2}
+/* пульс важнее вспышки: если оба класса сошлись на значке, работа видна */
+.brand-mark.hot{animation:kadrhot 1.4s ease-in-out infinite}
 @keyframes kadrhot{0%,100%{color:#3fb950}50%{color:#e89aa8}}
 @keyframes kadrflash{0%,100%{filter:none}40%{filter:drop-shadow(0 0 10px rgba(var(--accent-rgb),.9))}}
 body.no-notify .brand-mark{animation:none!important}

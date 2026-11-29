@@ -544,21 +544,46 @@ export function sceneAudioPlan(c, film, bs, pool, room) {
   const borrowed = [];                         // for the report: { tag, n } - whose file came over
   const ownFilled = slots.filter(Boolean).length;
   const roomLeft = room == null ? 9 : room;    // how many pictures the model can take with the common ones
+  /* Что стояло под этими номерами в прошлый раз. При повторном запуске сцена может
+     встать в другой десяток, а файл остаться тот же: номер в тексте устарел, и раньше
+     такой тег просто вычёркивался - модель оставалась без референса и рисовала сцену
+     по одному описанию. Теперь устаревший номер догоняется по имени файла. */
+  const was = (c && c._tagNames) || {};
+  const names = {};
+  const placeByName = nm => {
+    if (!nm) return null;
+    for (let j = 0; j < 9; j++) if (slots[j] && slots[j].name === nm) return { j: j, file: slots[j], src: null };
+    for (const p of (pool || [])) {
+      const k = (p.files || []).findIndex(f => f && f.name === nm);
+      if (k >= 0) return { j: k, file: p.files[k], src: p };
+    }
+    return null;
+  };
   text = text.replace(/<Picture\s*(\d+)>/g, (whole, t) => {
     t = +t;
     if (t < 10) return whole;                  // the common references count by their own places
     const j = t - own;
-    if (j >= 0 && j < 9 && slots[j]) return '<Picture ' + (bs + j) + '>';
-    const src = (pool || []).find(p => t >= p.base && t < p.base + 9 && p.files[t - p.base]);
-    if (src) {
+    if (j >= 0 && j < 9 && slots[j]) { names['Picture ' + t] = slots[j].name; return '<Picture ' + (bs + j) + '>'; }
+    let src = (pool || []).find(p => t >= p.base && t < p.base + 9 && p.files[t - p.base]);
+    let file = src ? src.files[t - src.base] : null;
+    if (!file) {
+      /* номер устарел: ищем то же фото по имени. Если оно лежит в этой же сцене -
+         просто переставляем тег на его настоящее место; если в другой - переносим. */
+      const hit = placeByName(was['Picture ' + t]);
+      if (hit && !hit.src) { names['Picture ' + t] = hit.file.name; return '<Picture ' + (bs + hit.j) + '>'; }
+      if (hit) { src = hit.src; file = hit.file; }
+    }
+    if (src && file) {
       if (ownFilled + Object.keys(borrow).length >= roomLeft) { lostP.push(t); return ''; }
       let jf = 0; while (jf < 9 && (slots[jf] || borrow[jf])) jf++;
-      borrow[jf] = src.files[t - src.base];
+      borrow[jf] = file;
       borrowed.push({ tag: t, n: src.n });
+      names['Picture ' + t] = file.name;
       return '<Picture ' + (bs + jf) + '>';
     }
     lostP.push(t); return '';                  // no such photo in the whole strip: the model must not guess one
   });
+  try { c._tagNames = Object.assign({}, was, names); } catch (e) { }   // помним, чьё фото пряталось под номером
   const dropped = left.filter((v, i) => left.indexOf(v) === i);
   const lostPics = lostP.filter((v, i) => lostP.indexOf(v) === i);
   const tidy = s => s.replace(/ {2,}/g, ' ').replace(/\s+([,.;!?])/g, '$1').trim();
