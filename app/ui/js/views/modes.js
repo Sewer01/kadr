@@ -1592,6 +1592,9 @@ export function makeRefMode(cfg) {
     };
     root._setSrc = (src, fresh = true) => {   // src: { id } of a library clip or { file } from the computer; null removes it
       root._src = src || null;
+      /* Продолжение готового ролика выбирает человек руками, и только на этот запуск.
+         Отмечаем это: пластинка, вернувшаяся из сохранённого проекта, свежей не считается. */
+      root._srcFresh = !!src && !!fresh;
       $('.lm-src', root).hidden = !src; $('.lm-srcname', root).textContent = src ? src.name : '';
       $('.lm-srcx', root).hidden = !src;   // the button stands with the source buttons, so it hides itself
       if (!src && root._srcFrame) { root._srcFrame?.remove?.(); root._srcFrame = null; root._srcFrameFile = null; $$('.sc', root).forEach(x => x._counter?.()); }   // the frame tile leaves together with the video
@@ -4117,6 +4120,16 @@ export function makeRefMode(cfg) {
           fd.append('part', k); fd.append('run', root._run); if (root._q === 'draft' && !tst) fd.append('draft', '1'); fd.append('variant', String(all[k]._var || 0));
           if (tst) { fd.set('quality', tst.q); fd.delete('width'); fd.delete('height'); fd.append('test', '1'); }   // a size test: the scene alone, in the chosen size
           else {
+            /* Запуск от первой сцены означает «начать фильм заново по исходным
+               фото». Пластинка «продолжаем готовый ролик», вернувшаяся из сохранённого
+               проекта или оставшаяся от прошлого фильма, при таком запуске только
+               мешает: первая сцена начинает брать героя из конца прошлого клипа.
+               Снимаем её здесь и говорим об этом вслух. */
+            if (k === 0 && root._src && !root._srcFresh) {
+              root._setSrc(null);
+              noteMsg('запуск от сцены 1: продолжение прошлого ролика снято, сцена делается по исходным фото');
+              toast('Первая сцена делается заново по фото: прошлый ролик не продолжаем.');
+            }
             if (root._src) { fd.append('src_project', '1'); if (k === 0) { if (root._src.id) fd.append('src_item', root._src.id); else if (root._src.file) fd.append('srcvid', root._src.file); } }
             root._pending = { k, sig: root._sig(all[k]) };
             (root._sent = root._sent || {})[k] = root._pending.sig; (root._sentText = root._sentText || {})[k] = $('textarea', all[k]).value;
