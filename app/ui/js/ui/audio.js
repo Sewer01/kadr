@@ -810,10 +810,11 @@ export class AudioTrimmer {
     this.q('.at-save').disabled = !on || busy;
     this.q('.at-und').disabled = !(on && this.buf0 && this.buf !== this.buf0);   // live only while the sound differs from the original
     const back = this.q('.at-back'); if (back) back.disabled = !(on && this.undo.length);
-    // полоса прокрутки окна - своя строка под волной, нужна только когда волна показывает не всё
+    // полоса прокрутки окна стоит под волной всё время, пока аудио загружено: при приближении
+    // у неё появляется рукоятка, но сама строка не всплывает и ряды под волной не прыгают
     const scr = this.q('.at-scr');
     if (scr) {
-      scr.hidden = !(on && this.zoom > 1.02);
+      scr.hidden = !on;
       this._scrFit();          // сначала ширина заглушки: иначе рукоятку приткнёт к прежнему ряду
       const max = scr.scrollWidth - scr.clientWidth;
       if (max > 0) {
@@ -1099,17 +1100,30 @@ export class AudioTrimmer {
     this.q('.at-back').onclick = () => this.undoStep();
     if (this.q('.at-scr')) {
       const scr = this.q('.at-scr');
-      /* Полоса ведёт окно: доля прокрутки - это и есть место окна. Свою запись рукоятки узнаём по
-         числу, иначе полоса и окно спорили бы посреди жеста и рука уезжала бы с рукоятки. */
+      /* Полоса ведёт окно: доля прокрутки - это и есть место окна. Спор полосы с рукой
+         решается числом, которое мы сами туда записали (_scrSet), а не молчанием на весь
+         жест: раньше обработчик пропускал и чужие события, пока палец на полосе, - полоса
+         ездила, а окно стояло (проверено живым прогоном: 6 событий прокрутки, 0 перерисовок). */
       scr.addEventListener('scroll', () => {
         const max = scr.scrollWidth - scr.clientWidth;
-        if (max <= 0 || !this.dur0 || this._scrHand) return;
-        if (this._scrSet != null && Math.abs(scr.scrollLeft - this._scrSet) <= 1) return;
+        if (max <= 0 || !this.dur0) return;
+        if (this._scrSet != null) {                    // это наша собственная запись рукоятки
+          const own = Math.abs(scr.scrollLeft - this._scrSet) <= 1;
+          this._scrSet = null;
+          if (own) return;
+        }
         this._pan = Math.min(1, Math.max(0, scr.scrollLeft / max));
         this._paint();   // за каждый шаг руки - только волна; ряд масштаба не перестраиваем
         const zl = this.q('.at-zl'), zt = this._zinfo();
-        if (zl.textContent !== zt) zl.textContent = zt;   // цифры окна успвают за рукой
+        if (zl.textContent !== zt) zl.textContent = zt;   // цифры окна успевают за рукой
       });
+      /* Колесо над полосой листает окно, а не страницу под ней: над полосой человек хочет
+         смотреть вбок, и вертикальное колесо для этого подходит. */
+      scr.addEventListener('wheel', e => {
+        if (scr.scrollWidth - scr.clientWidth <= 0) return;
+        e.preventDefault();
+        scr.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      }, { passive: false });
       /* Пока рука держит полосу, программа не пишет её рукоятку - иначе она дернулась бы туда,
          куда её уже перетащили. Отпускаем и по всей странице: палец уходит за край полосы. */
       scr.addEventListener('pointerdown', () => { this._scrHand = true; });
