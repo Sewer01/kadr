@@ -397,6 +397,11 @@
   ],
   [
    "post",
+   "/api/generate/clipsc",
+   "state.h_generate_clipsc"
+  ],
+  [
+   "post",
    "/api/montage",
    "state.h_montage"
   ],
@@ -872,6 +877,7 @@
   "h_generate_action",
   "h_generate_actionsc",
   "h_generate_actor",
+  "h_generate_clipsc",
   "h_generate_custom",
   "h_generate_krea",
   "h_generate_lipsync",

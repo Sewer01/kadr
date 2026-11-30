@@ -262,9 +262,16 @@ class StudioMixin:
         self._studio_mode = "actionsc"
         return await self.h_generate_long(req)
 
+    async def h_generate_clipsc(self, req):
+        """Большой музыкальный клип: та же дорога по сценам, герой - трек. своей двери у него
+        не было: страница клипа шлёт /api/generate/clipsc, а строки такой в списке маршрутов
+        стояло нет, и запуск сцены кончался «404: Not Found» ещё до движка."""
+        self._studio_mode = "clipsc"
+        return await self.h_generate_long(req)
+
     async def h_generate_long(self, req):
         # one door for both studios; the address says which one, the form is only a fallback
-        if getattr(self, "_studio_mode", None) != "actionsc":
+        if getattr(self, "_studio_mode", None) not in ("actionsc", "clipsc"):
             self._studio_mode = "long"
         await self.need_models(self._studio_mode)
         self._capture = {}
@@ -424,14 +431,14 @@ class StudioMixin:
                             node["inputs"] = {**node.get("inputs", {}), **dict(zip(req_inputs, [1, 0.7, 0.0, "cosine"]))}
             else:
                 graph, stages = wf.long_part_graph(self.model_names, scenes, k, width, height, seed, images, audio, start,
-                                                   dmad if draft else self.model_names["pika_lora"], self.custom_loras("long"), ref_size, vocals, state,
+                                                   dmad if draft else self.model_names["pika_lora"], self.custom_loras("clipsc" if getattr(self, "_studio_mode", "") == "clipsc" else "long"), ref_size, vocals, state,
                                                    await self.preview_opts(), cont, form.get("src_project") == "1", fresh, draft,
                                                    loop=form.get("music_loop") == "1", audio_dur=float(form.get("audio_dur") or 0),
                                                    scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file)
             plan = wf.long_plan([sc[1] for sc in scenes], cont_first=bool(cont) or form.get("src_project") == "1", fresh=fresh)
             sub = f"сцена {k + 1} из {len(scenes)}" + (" · музыка" if audio else " · звук от модели") + bed_say
             return await self.queue(graph, stages, {
-                "mode": "actionsc" if act else "long", "sub": sub + (" · черновик" if draft else f" · проба {width}×{height}" if test else ""), "prompt": scenes[k][0], "aspect": aspect, "q": quality,
+                "mode": "actionsc" if act else ("clipsc" if getattr(self, "_studio_mode", "") == "clipsc" else "long"), "sub": sub + (" · черновик" if draft else f" · проба {width}×{height}" if test else ""), "prompt": scenes[k][0], "aspect": aspect, "q": quality,
                 "bed_db": bed_db, "bed_note": bed_note,   # уровень музыки и честно про выравнивание: попадут в запись Библиотеки
                 "len": round((plan[k]["total"] - plan[k]["ov"]) / wf.FPS, 1), "res": f"{width}×{height}", "seed": seed,
                 "long": {"run": run, "part": k, "n": len(scenes), "draft": draft, "test": test},

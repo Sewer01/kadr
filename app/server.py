@@ -217,6 +217,7 @@ def build_app(comfy_override=None):
         web.post("/api/generate/swap", state.h_generate_swap),
         web.post("/api/generate/long", state.h_generate_long),
         web.post("/api/generate/actionsc", state.h_generate_actionsc),
+        web.post("/api/generate/clipsc", state.h_generate_clipsc),
         web.post("/api/montage", state.h_montage),
         web.get("/api/long/state", state.h_long_state),
         web.get("/api/long/project", state.h_long_project),
