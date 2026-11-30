@@ -3404,6 +3404,7 @@ export function makeRefMode(cfg) {
         bPlan.className = 'btn mini'; bPlan.type = 'button';
         bPlan.textContent = 'Сцены по треку';
         bPlan.title = 'Число сцен считается от длины трека и ваших границ длительности, и Сценарист тут же пишет сцены.';
+        const bPlanTip = bPlan.title;
         /* Волна рисуется здесь же, из файла: по ней видно, где трек густой и где пустой.
            Кусок выделяется мышью - тогда Сценарист режет на сцены этот кусок, а не весь
            трек; двойной щелчок снимает выделение. */
@@ -3517,11 +3518,16 @@ export function makeRefMode(cfg) {
               + ' · сцена ' + Math.min(lim.min, lim.max) + '-' + Math.max(lim.min, lim.max) + ' с'
               + (root._scPlan ? ' · на трек ' + root._scPlan + ' сцен' : '')
             : 'Трека ещё нет: положите аудио в карточку «Аудио» - оно одно на весь клип, и от него считаются сцены.';
-          bPlan.disabled = !f;
+          bPlan.disabled = !!root._scBusy;
+          /* Кнопка, которая молча refuses, читается как сломанная: без трека она теперь
+             живая и нажатие говорит, чего не хватает, а серой становится только пока
+             Сценарист пишет. */
+          bPlan.title = f ? bPlanTip : 'Трека в карточке «Аудио» нет: положите музыку туда - она одна на весь клип, и от её длины считаются сцены';
         };
         root._clipPaint = clipPaint; clipPaint();
         const gen = () => { const g = $('.field-btns button', srCard); if (g) g.click(); };
         bPlan.onclick = async () => {
+          if (!trackFile()) { toast('Сцены считаются от трека: положите музыку в карточку «Аудио» - она одна на весь клип'); return; }
           const d = await trackDur();
           root._scTrack = d;
           if (!d) { toast('Длину трека прочитать не вышло - положите аудио заново'); clipPaint(); return; }
@@ -3535,7 +3541,7 @@ export function makeRefMode(cfg) {
           /* Передача Сценаристу - не мгновенная: сначала слушается трек, потом он пишет сцены,
              и это минуты. Без этой строки человек видит пустоту и жмёт кнопку ещё раз. */
           const g0 = $('.field-btns button', srCard), was0 = g0 ? String(g0.textContent || '') : '';
-          bPlan.disabled = true;
+          root._scBusy = 1; bPlan.disabled = true;
           gen();
           setTimeout(() => toast('Сцены по треку: Сценарист слушает трек и пишет ' + root._scPlan + ' сцен. Это минуты - страница не висит; чем он занят, показывает кнопка «'
             + was0.trim() + '» в карточке «Сценарий».'), 700);
@@ -3544,7 +3550,7 @@ export function makeRefMode(cfg) {
             const back = g0 && String(g0.textContent || '') === was0 && Date.now() - t0 > 2000;
             if (!g0 || back || Date.now() - t0 > 900000) {
               clearInterval(tick);
-              bPlan.disabled = !trackFile();
+              root._scBusy = 0; bPlan.disabled = false;
               cvHint.textContent = 'Сцены от Сценариста должны лежать в карточке «Сцены». Чего-то нет - посмотрите чат Сценариста: его ответ там.';
             }
           }, 800);
