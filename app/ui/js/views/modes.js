@@ -3797,6 +3797,15 @@ export function makeRefMode(cfg) {
       // "let the model invent the sound", so nothing about the card itself has to be hidden
       const syncMus = () => { musCard.hidden = false; };   // the action studio has a soundtrack of its own now
       new MutationObserver(syncMus).observe($('.lm-own', root), { attributes: true, attributeFilter: ['hidden'] }); syncMus();
+      /* У клипа герой - трек: ряд «Начать с», волна, «Сцены по треку» и строка «Трек: …»
+         стоят в теле карточки «Аудио», а теле карточек по общему правилу свёрнуты. Значит
+         в клипе эта карточка всегда открыта и сама не сворачивается: иначе клип выглядит
+         точь-в-точь как Студия, а его собственные кнопки видны только после щелчка. */
+      if (cfg.clipScenes) {
+        const open = () => { musCard._foldAll = 1; musCard.classList.remove('fold', 'collapsed'); };
+        open();
+        new MutationObserver(open).observe(musCard, { attributes: true, attributeFilter: ['class'] });
+      }
       $('h3', scCard).innerHTML = '<span class="n">4</span>Сцены';
       // under the open scene: the big buttons, the tags; the rest is folded
       const sceneBox = $('.lm-scenes', root), chain = $('.lm-chain', root), fin = $('.lm-final', root), src = $('.lm-src', root), foot = $('.ta-foot', scCard);
@@ -3807,6 +3816,9 @@ export function makeRefMode(cfg) {
       // the note about the continued video belongs to the choice of where it comes from
       const bRow = $('.lm-base', root)?.closest('.row'), srcN = $('.lm-src', root);
       if (bRow && srcN) { srcN.classList.remove('note'); srcN.classList.add('hint'); srcN.style.cssText = 'margin:8px 0 0;font-size:12.5px;display:block'; bRow.append(srcN); }
+       /* У клипа своего видео нет: ряд «Новые сцены / Продолжить видео» гасит общий выключатель
+          cfg.baseVideo (он же вешает .no-base на строку), а здесь добираем то, что осталось. */
+       if (cfg.clipScenes) { const bh = $('.lm-base-hint', root), srcN2 = $('.lm-src', root); if (bh) bh.hidden = true; if (srcN2) srcN2.hidden = true; }
       // the right bar is the run panel: first a reminder of what is running, then the ways to run it
       const bar = $('.rm-preview', root);
       if (bar) {
@@ -4690,7 +4702,7 @@ export const RM = {
   }),
   clipsc: makeRefMode({
     mode: 'clipsc', title: 'Большой музыкальный клип', pill: 'Клип по треку · Pika', dur: 10, maxImages: 5, videos: false,
-    scenes: true, graph: 'pika', clipScenes: true,   // сцены по треку; считает та же модель, что Студия
+    scenes: true, graph: 'pika', clipScenes: true, baseVideo: false,   // сцены по треку; своего видео клип не продолжает - его база трек
     sub: 'Клип по вашей музыке: сцены рождаются из трека, готовые клипы склеиваются в один ролик',
     refHint: 'До 5 изображений: герой, место, предмет, стиль - они подаются в каждую сцену, поэтому лицо и место не «плывут». В тексте сцены ссылайтесь на них как &lt;Picture 1&gt;, &lt;Picture 2&gt;… В карточке «Аудио» кладите трек на весь ролик: от его длины зависят количество и длительность сцен.',
     placeholder: '',

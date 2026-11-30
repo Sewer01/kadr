@@ -70,7 +70,11 @@
    which its model does not use, stays hidden */
     #view-actionsc .lm-snd,#view-actionsc .lm-snd-hint,#view-actionsc .lm-base,#view-actionsc .lm-base-hint,#view-actionsc .lm-srcpick,#view-actionsc .lm-src{display:none!important}
 
-#view-actionsc .no-base,#view-actionsc .no-base+details,#view-actionsc .agvar{display:none!important}
+/* ряд «Новые сцены / Продолжить видео» гасит не номер страницы, а признак .no-base:
+   его ставит код режима, когда у режима нет своего видео (Экшн фильм, Большой клип) */
+#view-actionsc .agvar{display:none!important}
+.no-base,.no-base+details{display:none!important}
+.no-base .lm-base,.no-base .lm-base-hint,.no-base .lm-srcpick,.no-base .lm-src{display:none!important}
 
 /* скрыли переключатели - но их строки с названиями стояли отдельно и висели пустыми ярлыками;
    теперь вместе с переключателем скрывается вся строка */
