@@ -261,9 +261,11 @@ export function clWordsPaint() {
       + '<div class="hint cl-wst" style="font-size:11.5px"></div>';
     $('textarea', host).oninput = e => clWordsEdit(e.target.value);
     $$('button[data-cw]', host).forEach(b => {
-      b.onclick = () => {
+      b.onclick = async () => {
         if (b.dataset.cw === 'clear') { clWordsEdit(''); toast('Слова стёрты: модель будет петь на свой слух'); return; }
-        clipHeard(lTrim, true);   // явная просьба послушать заново - она заменяет собой и правку
+        // прослушивание спит, пока машина слушает песню; отпускаем в любом исходе
+        lTrim.heardLock(true);
+        try { await clipHeard(lTrim, true); } finally { lTrim.heardLock(false); }
       };
     });
   }
@@ -444,6 +446,16 @@ export const lTrim = new AudioTrimmer({
   mount: $('#lTrim'), limit: MAX_LEN, preselect: REC_LEN, warnOver: REC_LEN,
   lenLabel: 'Длина видео', agentTarget: 'lipsync',
   whereLabel: () => 'аудио из «Клипа», тег <Audio 1>',
+  /* «Сохранить» в приборе = кусок зафиксирован: его слова дослушиваются ровно один раз, как
+     в сценах Киностудии. Пока прибор слушает, ▶ спит (об этом заботится общая функция
+     прибора heardLock), а причина молчания говорится человеку, а не только в журнал. */
+  onHeard: async tr => {
+    await clipHeard(tr, true);
+    if (CL_HEARD.why) toast('Слов не слышно: ' + CL_HEARD.why);
+    else if (!CL_HEARD.text) toast('В этом куске слов не слышно: в звуке нет пения или он тихий');
+    else toast('Слова песни услышаны заново: ' + CL_HEARD.text.length + ' символов'
+      + (CL_HEARD.lang ? ' · ' + CL_HEARD.lang : '') + ' - строку под волной можно поправить');
+  },
   // the voice model may be missing in this installation: the server knows, and says why
   canVocals: async () => {
     if (!API) return 'ComfyUI не запущен: отделить голос нельзя.';
@@ -2617,6 +2629,8 @@ export function makeRefMode(cfg) {
               if (!AG.status || !AG.status.speech_ready) { try { await agStatus(); } catch (e) { } }
               if (!AG.status || !AG.status.speech_ready) { toast('Распознавание речи не готово: раздел «Сценарист», строчка «Модель сценариста»'); return; }
               const was = b.textContent; b.disabled = true; b.textContent = 'слушаю…';
+              // ▶ этого же прибора спит на всё распознавание - общей функцией, а не копией логики
+              if (c._trim) c._trim.heardLock(true);
               try {
                 const j2 = await transcribeWav(file, b.dataset.again);
                 put((j2.text || '').trim());
@@ -2628,6 +2642,7 @@ export function makeRefMode(cfg) {
                 if (root._save) root._save();
                 toast(c._audWords[j] ? ('Услышано заново (' + (j2.lang_name || b.dataset.again) + '): ' + c._audWords[j].slice(0, 60)) : 'Песня не разобралась: слов не слышно');
               } catch (e) { toast('Не удалось переслушать: ' + (e && e.message ? e.message : e)); }
+              if (c._trim) c._trim.heardLock(false);
               b.disabled = false; b.textContent = was;
             };
           });

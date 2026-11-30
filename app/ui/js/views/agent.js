@@ -434,11 +434,14 @@ export const AG_IMG = ['plist', 'krea', 'qwen', 'sheet', 'sheet6', 'fluxt', 'qwe
 AG.storyModel = 'krea'; AG.storyFrames = true;
   /* Глубокое обдумывание теперь по умолчанию: Qwen3.5 через раз игнорирует просьбы
      о диалогах и тащит запрещённые поля, с обдумыванием держит правила заметно
-     крепче. Кто хочет быстрее - переключает на «Быстро», выбор запоминается */
+     крепче. Кто хочет быстрее - переключает на «Быстро», выбор запоминается.
+     Без предела такое обдумывание и было «зависанием»: живой замер дал 17 615
+     токенов рассуждения и 0 знаков ответа за 205 с; теперь рассуждение ограничено
+     на сервере, а ход мысли показан строкой под кнопкой. */
 AG.think = (() => { try { return localStorage.getItem('h3-ag-think') === 'fast' ? 'fast' : 'deep'; } catch { return 'deep'; } })();
 export function agThinkPaint() {
   $$('#agThink button').forEach(b => b.classList.toggle('on', b.dataset.k === AG.think));
-  $('#agThinkHint').textContent = AG.think === 'fast' ? 'Сценарист отвечает сразу. Для обычных сцен и промптов этого хватает.' : 'Сценарист сначала долго рассуждает, потом отвечает: на одну сцену может уйти пара минут. Включайте для сложных историй.';
+  $('#agThinkHint').textContent = AG.think === 'fast' ? 'Сценарист отвечает сразу. Для обычных сцен и промптов этого хватает.' : 'Сценарист сначала обдумывает ответ (до 4096 токенов), потом пишет: обычно до минуты. Строка под кнопкой показывает, что он не молчит. Для обычных сцен хватает «Быстро».';
 }
 $('#agThink').onclick = e => { const b = e.target.closest('button'); if (!b) return; AG.think = b.dataset.k; try { localStorage.setItem('h3-ag-think', AG.think); } catch {} agThinkPaint(); };
 agThinkPaint();
@@ -805,6 +808,18 @@ $('#agMic').onclick = () => micToggle($('#agMic'), {
   onText: text => { const ta = $('#agIn'); ta.value = (ta.value.trim() ? ta.value.trim() + ' ' : '') + text; ta.focus(); }
 });
 
+/* Слова целиком спетой песни - это тысячи символов: вместе со скиллами они съедают контекст,
+   и модель начинает обрезать ответ. В чат кладём разумный предел и честно помечаем, что
+   строка сокращена, - человек видит это и может оставить в поле нужный куплет сам. */
+export const WORDS_MAX = 1200;
+export function wordsCap(t) {
+  const s = String(t == null ? '' : t).trim();
+  if (s.length <= WORDS_MAX) return s;
+  return s.slice(0, WORDS_MAX).replace(/\s+\S*$/, '') +
+    ' …[строка сокращена: всего ' + s.length + ' символов, модели передано ' + WORDS_MAX +
+    ' - поправьте поле слов, если нужен другой куплет]';
+}
+
 /* The words whisper heard live in the chat's list together with the place they came from; a scene's
    song is found there by its name and length, so the same words can be put back into its prompt. */
 /* A reference audio carries a timbre, not a lyric: unless the words stand in the text, the model
@@ -827,7 +842,9 @@ export function wordsIntoPrompt(text, auds, extra) {
   (extra || []).forEach(x => x && push(x.words || x.text, x.lang || x.langName));
   if (!add.length) return text;
   warn('Слова песни добавлены в текст для модели: в промпте их не было'); warnSoon('Внимание', 900);
-  return String(text).trim() + '\n' + add.join('\n');
+  // текста нет - не начинаем его с пустой строки
+  const head = String(text).trim();
+  return (head ? head + '\n' : '') + add.join('\n');
 }
 
 /* A card's own words (the person typed or re-listened) come first, the machine's second. */
@@ -914,8 +931,9 @@ export async function agSend() {
       + 'Аудио применяется там, где его тег назван в тексте сцены; без тега в этой сцене звук делает модель. '
       + 'Сколько можно: фон - один файл на весь ролик, в сцене - не больше трёх аудио.]';
     AUD.forEach((au, i) => {
-      text += `\n[Аудио ${i + 1}: ${au.name}, ${au.dur.toFixed(1)} с` + (au.where ? `, ${au.where}` : '') + '. ' + (au.text.trim()
-        ? `Слова из аудио${au.langName ? ` (язык: ${au.langName})` : ''}: «${au.text.trim()}»]` : 'Слов в аудио нет (музыка или голос не распознан).]');
+      const w = wordsCap(au.text);
+      text += `\n[Аудио ${i + 1}: ${au.name}, ${au.dur.toFixed(1)} с` + (au.where ? `, ${au.where}` : '') + '. ' + (w
+        ? `Слова из аудио${au.langName ? ` (язык: ${au.langName})` : ''}: «${w}»]` : 'Слов в аудио нет (музыка или голос не распознан).]');
     });
     text = text.trim();
   }
@@ -2367,11 +2385,13 @@ export function agWireOtherWindows() {
     host.append(b);
     return b;
   };
-  const goBtn = (card, target, label, get) => {
+  const goBtn = (card, target, label, get, caption) => {
     if (!card) return;
     const go = document.createElement('button');
     go.type = 'button'; go.className = 'btn mini agall-h ag-draft ag-keep';
-    go.textContent = '🤖 Всё к сценаристу';
+    // режим может назвать кнопку своими словами: когда в одном разделе три одинаковых кнопки,
+    // человек должен видеть, что уносит каждая из них
+    go.textContent = caption ? '🤖 ' + caption : '🤖 Всё к сценаристу';
     go.title = 'Унести в Сценарист всё из этого режима: кадры, звук, видео и текст, даже если текста нет. Ответ вернётся в этот режим.';
     go.onclick = async () => {
       let carried = 0;
@@ -2433,7 +2453,19 @@ export function agWireOtherWindows() {
       mk(rCard && rCard.querySelector('.card-h'), '🖼', 'все референсы этого Клипа',
         () => $$('#refs label.ref', lv).filter(el => fileOf(el)).length,
         () => sendPics($$('#refs label.ref', lv).map((el, j) => ({ f: fileOf(el), note: 'референс персонажа, тег <Picture ' + (j + 1) + '>' })).filter(x => x.f), 'lipsync'));
-      goBtn($('#lPrompt', lv) && $('#lPrompt', lv).closest('.card'), 'lipsync', 'Клип', () => ($('#lPrompt') || {}).value);
+      goBtn($('#lPrompt', lv) && $('#lPrompt', lv).closest('.card'), 'lipsync', 'Клип', () => {
+        /* Человек пишет в верхнем поле окна «Сценарий» - нижнее («Промт») заполняет ответ машины.
+           Кнопка читала только «Промт», поэтому написанное человеком в чат не доходило: уходили
+           одни файлы. Берём то поле, где текст есть, и кладём рядом слова песни - без них модель
+           поёт своё, а человек ждёт ровно свою строку. */
+        const win = scenarioWindowOf('lipsync');
+        const scv = win ? String(win.draft() || '').trim() : '';
+        const prv = win ? String(win.value() || '').trim() : '';
+        let text = scv || prv;
+        const hw = clHeardWords();
+        if (hw.words) text = wordsIntoPrompt(text, [], [{ words: hw.words, lang: hw.lang }]);
+        return text;
+      }, 'Текст и слова к сценаристу');
     }
   }
 

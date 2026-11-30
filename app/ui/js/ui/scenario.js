@@ -972,7 +972,10 @@ export async function sendPrompt(blk, to) {
       await setDropFile(free, f);
     }
   } else {
-    const box = to === 'lipsync' ? refsEl : RM[to].root;
+    /* Ряд картинок «Клипа» ищется по DOM: раздел его не экспортирует сюда (круг импортов),
+       а здесь стояло просто refsEl - имя в этом модуле неопределённое. Ответ «Клипа» падал
+       на этой строке с «refsEl is not defined» и до поля промта не долетал. */
+    const box = (to === 'lipsync' ? $('#refs') : null) || RM[to].root;
     (to === 'lipsync' ? $('#lPrompt') : RM[to].prompt()).value = prompt;
     if (files.length) {
       // картинки из чата - это референсы: свои кадры начала и конца человек выбрал сам, их не трогаем

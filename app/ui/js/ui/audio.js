@@ -777,8 +777,13 @@ export class AudioTrimmer {
     keep.title = this.mode === 'cut'
       ? 'Убрать то, что между маркерами, и склеить остаток; маркеры встанут на место склейки'
       : 'Оставить то, что между маркерами, а остальное аудио убрать';
-    this.q('.at-paus').disabled = this.q('.at-voc').disabled = !on;
-    this.q('.at-save').disabled = !on;
+    // пока прибор дослушивает слова, кнопки, которые зовут распознавание или звук, спят:
+    // второе распознавание поверх первого только грузит машину, а прослушивание мешает человеку
+    const busy = !!this._heardBusy;
+    this.q('.at-paus').disabled = this.q('.at-voc').disabled = !on || busy;
+    this.q('.at-keep').disabled = this.q('.at-keep').disabled || busy;
+    this.q('.at-play').disabled = busy;
+    this.q('.at-save').disabled = !on || busy;
     this.q('.at-und').disabled = !(on && this.buf0 && this.buf !== this.buf0);   // live only while the sound differs from the original
     const back = this.q('.at-back'); if (back) back.disabled = !(on && this.undo.length);
     // линейка смещения - своя строка под волной, нужна только когда волна показывает не всё
@@ -846,8 +851,19 @@ export class AudioTrimmer {
     this.say(this.undo.length ? 'Вернул последнее изменение' : 'Вернул последнее изменение: аудио как было');
   }
   clear() { this.stop(); this.buf = null; this.dur0 = 0; this.start = this.end = 0; this.cut = null; this.undo = []; this.name = ''; this.zoom = 1; this._sync(); }
+  /* Одно место, где прибор говорит «сейчас слушаю слова». Пока идёт распознавание, ▶
+     «Прослушать выделенное» спит: человек не должен вторым звуком заглушать то, что
+     машина в этот момент слушает сама. Снимается в любом исходе - и когда слова пришли,
+     и когда распознавание ошиблось; функцию зовут и «Клип», и сцены Киностудии. */
+  heardLock(on) {
+    this._heardBusy = !!on;
+    const p = this.q('.at-play');
+    if (p) p.title = on ? 'Дослушиваем слова песни: прослушивание вернётся, как только кусок дослушан' : 'Прослушать выделенное';
+    if (on) this.stop();
+    this._sync();
+  }
   play() {
-    if (!this.dur0 || this.src) return;
+    if (!this.dur0 || this.src || this._heardBusy) return;
     const c = actx = actx || new AudioContext();
     this.src = c.createBufferSource(); this.src.buffer = this.buf;
     this.src.connect(c.destination);
@@ -1115,7 +1131,11 @@ export class AudioTrimmer {
       if (this.o.onHeard) {
         const b = this.q('.at-save');
         b.disabled = true; b.textContent = 'Слушаю слова…';
+        // то же самое время действует и общая блокировка прослушивания (heardLock): её снимаем
+        // в любом исходе - и когда слова пришли, и когда распознавание дало ошибку
+        this.heardLock(true);
         try { await this.o.onHeard(this); } catch (e) { this.say((e && e.message) || 'Не удалось послушать кусок'); }
+        this.heardLock(false);
         b.disabled = false; b.textContent = '💾 Сохранить';
       }
     };

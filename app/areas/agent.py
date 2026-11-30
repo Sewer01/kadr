@@ -465,12 +465,23 @@ class AgentMixin:
                            # "non-consecutive token position" and the model began to answer as if it
                            # had been replaced: hieroglyphs, no lines, junk tags. Re-prompting costs a
                            # couple of seconds; a spoiled session costs the whole video
-                           "cache_prompt": False}
+                           "cache_prompt": False,
+                           # предел генерации: без него модель пишет до конца контекста. Живой
+                           # замер запроса «Клипа»: 20 058 токенов входа, 17 615 токенов выхода
+                           # за 205 с - и ни одного знака видимого ответа. Со стороны это выглядело
+                           # как «модель зависла» (проверено человеком на двух моделях)
+                           "max_tokens": 8000}
                 if body.get("think") != "deep":
-                    # "fast" (default): no hidden reasoning before the answer. On the user's machine a light request took 17 s with it
-                    # (about 2000 characters of thoughts) and 1.5 s without; the long-video rules took minutes with it
+                    # "быстро": no hidden reasoning before the answer. По умолчанию в программе стоит
+                    # «глубже» (view/agent.js, AG.think), так что эта ветка - явный выбор человека.
+                    # На машине пользователя лёгкий запрос с рассуждением шёл 17 с (около 2000 знаков
+                    # мыслей) и 1.5 с без него
                     payload["chat_template_kwargs"] = {"enable_thinking": False}
                     payload["thinking_budget_tokens"] = 0
+                else:
+                    # «думать глубже» не значит «думать без конца»: рассуждение ограничено, чтобы
+                    # ответ наступал, а не молчание длиной в несколько минут
+                    payload["thinking_budget_tokens"] = 4096
                 async with self.session.post(self.llm.url + "/v1/chat/completions", json=payload,
                                              timeout=aiohttp.ClientTimeout(total=None, sock_read=600)) as r:
                     if r.status != 200:
@@ -482,17 +493,50 @@ class AgentMixin:
                                     "или начните новый чат - старый диалог занимает место")
                         raise RuntimeError(f"Модель ответила ошибкой {r.status}: {why}")
                     got = []                     # ответ собираем целиком: по нему решаем, отдавать ли его в чат
+                    # вестовая строка раз в несколько секунд: пока модель выдаёт хоть что-то
+                    # (рассуждение или текст) человек видит движение, а сторож браузера не рвёт
+                    # живой запрос за четыре минуты полного молчания
+                    loop, t0, beat = asyncio.get_running_loop(), asyncio.get_running_loop().time(), 0.0
+                    nthink, cut = 0, False
                     async for raw in r.content:
                         line = raw.decode("utf-8", errors="replace").strip()
                         if not line.startswith("data:") or line == "data: [DONE]":
                             continue
-                        delta = (json.loads(line[5:]).get("choices") or [{}])[0].get("delta", {})
+                        piece = json.loads(line[5:])
+                        ch = (piece.get("choices") or [{}])[0]
+                        if ch.get("finish_reason") == "length":
+                            cut = True   # упёрлось в предел генерации: об этом говорим прямо
+                        delta = ch.get("delta", {})
                         if delta.get("content"):
                             got.append(delta["content"])
-                        elif delta.get("reasoning_content") and not thinking:
-                            thinking = True
-                            await send({"type": "status", "text": "Думаю над сценой…"})
+                        else:
+                            rc = delta.get("reasoning_content") or delta.get("thinking") or ""
+                            if rc:
+                                if not thinking:
+                                    thinking = True
+                                    await send({"type": "status", "text": "Думаю над сценой…"})
+                                nthink += len(rc)
+                        now = loop.time()
+                        if now - beat >= 5:
+                            beat = now
+                            sec = int(now - t0)
+                            await send({"type": "status", "text":
+                                ("Пишу ответ: %d знаков · %d с" % (len("".join(got)), sec)) if got
+                                else (("Рассуждаю: %d знаков · %d с - ответ придёт, как только закончу" % (nthink, sec))
+                                      if nthink else "Ждём от модели первый знак: %d с" % sec)})
                     text = "".join(got)
+                    if cut:
+                        await send({"type": "status", "text": "Ответ оборван пределом в 8000 токенов - договорите правкой или разбейте запрос"})
+                    if not text.strip() and not attempt:
+                        # весь предел ушёл в рассуждение (или модель молчала): крутящаяся кнопка и
+                        # пустой экран - это не ответ. Говорим причину и что нажать.
+                        await send({"type": "error", "message": (
+                            "Модель израсходовала весь предел на рассуждение (%d знаков) и не написала ни одного знака. "
+                            "Выберите «Быстро» под полем ввода: без рассуждений тот же текст приходит за секунды." % nthink)
+                            if nthink else
+                            "Модель не ответила ни одним знаком. Скорее всего, движок ещё поднимает модель или её не хватило "
+                            "в видеопамяти - попробуйте ещё раз через минуту или выберите модель поменьше."})
+                        break
                     if cjk.search(text) and attempt == 0:
                         # иероглифы в ответе: в чат это не идёт, просим переписать один раз
                         await send({"type": "status", "text": "В ответе попались иероглифы - переписываю по-русски…"})
