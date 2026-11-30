@@ -3541,7 +3541,17 @@ export function makeRefMode(cfg) {
           root._scSpan = span;
           root._scPlan = Math.max(2, Math.min(SCENES_MAX, Math.round(span / Math.max(lim.min, lim.max))));
           clipPaint();
-          if (!(srWin.sc && srWin.sc.value.trim())) { toast('Сначала опишите в «Сценарии», что происходит в клипе'); return; }
+          /* Описания может и не быть: герой кнопки в том, что сцены рождаются из трека.
+             Пустое окно заполняем основой от самого трека и идём дальше - человек успевает
+             поправить текст, пока Сценарист читает. */
+          if (srWin.sc && !srWin.sc.value.trim()) {
+            const nm = (trackFile() || {}).name || 'трек', mm = Math.floor(d / 60) + ':' + String(Math.round(d % 60)).padStart(2, '0');
+            srWin.sc.value = 'Клип по треку «' + nm + '» (' + mm + '). Сцен ' + root._scPlan + ', каждая по '
+              + Math.min(lim.min, lim.max) + '-' + Math.max(lim.min, lim.max) + ' с. Придумай, что происходит в клипе, по самой музыке и её словам: темп, настроение и смены в треке задают события и камеру.'
+              + ' Героя и место бери из карточки «Изображения героя и места», если там что-то лежит; слов из чужих песен не выдумывай.';
+            try { srWin.sc.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) { }
+            toast('Описания не было: в «Сценарии» лежит основа от трека - её можно поправить, а Сценарист уже пишет.');
+          }
           /* Передача Сценаристу - не мгновенная: сначала слушается трек, потом он пишет сцены,
              и это минуты. Без этой строки человек видит пустоту и жмёт кнопку ещё раз. */
           const g0 = $('.field-btns button', srCard), was0 = g0 ? String(g0.textContent || '') : '';
