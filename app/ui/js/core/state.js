@@ -58,7 +58,7 @@ export function setSetupProfile(v) { setupProfile = v; }
 export function setSetupModes(v) { setupModes = v; }
 
 /* ---------- запоминаем последние настройки и файлы, чтобы они были на месте после перезапуска ---------- */
-export const MEM = { KEY: 'h3-mem', skip: new Set(['first', 'last', 'refs', 'dur0', 'start', 'end', 'faithful']), ready: false, sig: {}, audio: null, last: null };
+export const MEM = { KEY: 'h3-mem', skip: new Set(['first', 'last', 'refs', 'dur0', 'start', 'end', 'faithful']), ready: false, sig: {}, audio: null, piece: null, last: null };
 export const memIdb = new Promise(res => {
   try {
     const r = indexedDB.open('h3mem', 1);
@@ -102,6 +102,10 @@ export function memSave() {
       data[k] = { s: JSON.parse(JSON.stringify(o)), prompt: prompt ? prompt.value : undefined };
     });
     data.lipsync.s.start = views.L.start; data.lipsync.s.end = views.L.end;
+    /* Метки значат ровно столько, сколько значит звук, к которому они приложены: после
+       «Оставить выделенное» буфер сдвинут в ноль, и пара [0, длина] на целой песне - это
+       уже не тот кусок, а начало песни. Рядом пишем, чей это кусок: по имени целого файла. */
+    data.lipsync.s.pieceOf = MEM.piece && views.lTrim ? (views.lTrim.name0 || views.lTrim.name || '') : '';
     // the heartbeat runs while nothing changes at all: rewriting the same text every few seconds is
     // pure wear, so the store is touched only when the content really moved
     const json = JSON.stringify(data);
@@ -116,6 +120,10 @@ export function memSave() {
   });
   const a = MEM.audio, asig = a ? `${a.name}|${a.size}|${a.lastModified}` : '';
   if (MEM.sig['lipsync/audio'] !== asig) { MEM.sig['lipsync/audio'] = asig; if (a) memFile('put', 'lipsync/audio', a); else memFile('delete', 'lipsync/audio'); }
+  /* Второй ключ - то, что человек вырезал (целый звук прибора, не выделенное). С ним при
+     следующем старте раскодируются секунды вместо всей песни и выбор возвращается тем же. */
+  const p = MEM.piece, psig = p ? `${p.name}|${p.size}|${p.lastModified}` : '';
+  if (MEM.sig['lipsync/piece'] !== psig) { MEM.sig['lipsync/piece'] = psig; if (p) memFile('put', 'lipsync/piece', p); else memFile('delete', 'lipsync/piece'); }
 }
 export async function memRestore() {
   let data = null; try { data = JSON.parse(localStorage.getItem(MEM.KEY) || 'null'); } catch {}
@@ -139,8 +147,19 @@ export async function memRestore() {
   }
   const au = await memFile('get', 'lipsync/audio');
   if (au instanceof File) {
-    await views.loadAudio(au); MEM.audio = au; MEM.sig['lipsync/audio'] = `${au.name}|${au.size}|${au.lastModified}`;
-    const ls = data?.lipsync?.s;
+    const pc = await memFile('get', 'lipsync/piece'), ls = data?.lipsync?.s;
+    /* Кусок идёт впереди целого файла: раскодировать секунды вместо всей песни и поставить
+       метки туда, где они стояли. Целый файл остаётся в хранилище - он нужен только «Откату».
+       Кусок принимается, только если записан от того же файла, что лежит сейчас. */
+    if (pc instanceof File && ls && ls.pieceOf && ls.pieceOf === au.name) {
+      MEM.sig['lipsync/piece'] = `${pc.name}|${pc.size}|${pc.lastModified}`;
+      await views.loadPiece(pc, au);
+    } else {
+      MEM.piece = null; MEM.sig['lipsync/piece'] = '';
+      if (pc instanceof File) memFile('delete', 'lipsync/piece');
+      await views.loadAudio(au);
+    }
+    MEM.audio = au; MEM.sig['lipsync/audio'] = `${au.name}|${au.size}|${au.lastModified}`;
     if (ls && ls.end > ls.start && ls.end <= views.L.dur0 + 0.01) { views.L.start = ls.start; views.L.end = ls.end; views.syncSel(); views.lUpd(); }
   }
   setTimeout(() => { apply(); MEM.ready = true; }, 800);  // adding a picture re-fits the format: put the saved choice back after that
@@ -171,12 +190,17 @@ export async function bmSave(mode, opt = {}) {
   const st = memStates()[mode]; if (!st) return;
   const [state, prompt] = st, o = {};
   Object.keys(state).forEach(p => { if (!MEM.skip.has(p) && typeof state[p] !== 'function') o[p] = state[p]; });
+  /* Клип: метки и разрез в общий снимок не попадают (start/end в чёрном списке), а без них
+     этап возвращал бы целую песню с метками куска - то есть другой кусок. */
+  if (mode === 'lipsync') { o.start = state.start; o.end = state.end; o.pieceOf = MEM.piece && views.lTrim ? (views.lTrim.name0 || '') : ''; }
   const id = Math.random().toString(36).slice(2, 10), files = [];
   for (const [key, el] of memSlots()) {
     if (!key.startsWith(mode + '/') || !el._file) continue;
     await memFile('put', `bm/${id}/${key}`, el._file); files.push(key);
   }
   if (mode === 'lipsync' && MEM.audio) { await memFile('put', `bm/${id}/lipsync/audio`, MEM.audio); files.push('lipsync/audio'); }
+  // разрезанный кусок этапа важнее целой песни: без него этап открывался бы с другим звуком
+  if (mode === 'lipsync' && MEM.piece) { await memFile('put', `bm/${id}/lipsync/piece`, MEM.piece); files.push('lipsync/piece'); }
   const text = prompt ? prompt.value.trim() : '';
   const name = opt.auto ? 'Было до открытия этапа' : stageName(text);
   let list = bmLoad();
@@ -224,7 +248,19 @@ export async function bmOpen(id) {
   }
   if (b.mode === 'lipsync' && (b.files || []).includes('lipsync/audio')) {
     const au = await memFile('get', `bm/${b.id}/lipsync/audio`);
-    if (au instanceof File) { await views.loadAudio(au); MEM.audio = au; }
+    if (au instanceof File) {
+      const pc = (b.files || []).includes('lipsync/piece') ? await memFile('get', `bm/${b.id}/lipsync/piece`) : null;
+      const s = b.s || {};
+      if (pc instanceof File && s.pieceOf === au.name) {
+        MEM.sig['lipsync/piece'] = `${pc.name}|${pc.size}|${pc.lastModified}`;
+        await views.loadPiece(pc, au);
+      } else {
+        MEM.piece = null; MEM.sig['lipsync/piece'] = '';
+        await views.loadAudio(au);
+      }
+      MEM.audio = au; MEM.sig['lipsync/audio'] = `${au.name}|${au.size}|${au.lastModified}`;
+      if (s.end > s.start && s.end <= views.L.dur0 + 0.01) { views.L.start = s.start; views.L.end = s.end; views.syncSel(); views.lUpd(); }
+    }
   }
   setTimeout(apply, 800);  // adding a picture re-fits the format: put the saved choice back after that
   toast('Этап открыт: «' + b.name + '»');

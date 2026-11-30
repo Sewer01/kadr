@@ -446,6 +446,13 @@ export const lTrim = new AudioTrimmer({
   mount: $('#lTrim'), limit: MAX_LEN, preselect: REC_LEN, warnOver: REC_LEN,
   lenLabel: 'Длина видео', agentTarget: 'lipsync',
   whereLabel: () => 'аудио из «Клипа», тег <Audio 1>',
+  /* Разрезанный кусок надо запоминать самим. Без этого с прошлого запуска возвращался ЦЕЛЫЙ
+     файл, а метки куска прилагались к его началу - выбор выглядел сброшенным в 0,0 - и при
+     каждом старте заново раскодировалась вся песня (433 с - это ~74 МБ в памяти страницы и
+     главный поток на пиках волны). Кусок весит секунды: с ним старт дешёвый, а целый файл
+     лежит в хранилище и нужен только кнопке «Откат». */
+  onBuf: tr => { MEM.piece = tr.currentFile(); memSave(); },
+  getOrig: () => memFile('get', 'lipsync/audio'),
   /* «Сохранить» в приборе = кусок зафиксирован: его слова дослушиваются ровно один раз, как
      в сценах Киностудии. Пока прибор слушает, ▶ спит (об этом заботится общая функция
      прибора heardLock), а причина молчания говорится человеку, а не только в журнал. */
@@ -509,6 +516,18 @@ export async function loadAudio(f) {
   if (!lTrim.dur0) return;                 // a file the browser cannot decode: the zone stays
   aDrop.style.display = 'none'; $('#aEd').classList.add('on');
   // стенд показали только сейчас: строка слов появляется вместе с ним, а не с первым движком метки
+  try { clWordsPaint(); } catch (e) { }
+}
+/* Кусок из прошлого запуска: раскодируем только его - секунды вместо всей песни, - и метки
+   остаются метками куска, а не началом песни. Целый файл лежит в хранилище и понадобится
+   только кнопке «Откат». Имя несём оригинальное: по нему и длительности считается ключ
+   услышанных слов, а с именем «...-фрагмент.wav» машина слушала бы песню заново. */
+export async function loadPiece(f, orig) {
+  if (!f) return;
+  MEM.audio = orig || null; MEM.piece = f;
+  await lTrim.setFile(f, true, { name: (orig && orig.name) || f.name });
+  if (!lTrim.dur0) return;
+  aDrop.style.display = 'none'; $('#aEd').classList.add('on');
   try { clWordsPaint(); } catch (e) { }
 }
 // names the rest of the page still uses: they point at the shared editor now
@@ -4687,4 +4706,4 @@ presetsPaint();
 if (typeof window !== 'undefined') window.h3SwapCheck = swapCheck;   // нужна tabs.goTo, когда кнопки нет
 /* Общий хаб не импортирует разделы (иначе он исполнялся бы позже нас, и чтение
    общего состояния в нашем теле падало). О своих значениях сообщаем сами. */
-registerViews({ L, RM, V, lTrim, lUpd, loadAudio, refsEl, syncSel, vUpd });
+registerViews({ L, RM, V, lTrim, lUpd, loadAudio, loadPiece, refsEl, syncSel, vUpd });

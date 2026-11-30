@@ -596,6 +596,13 @@ export class AudioTrimmer {
     // limit 0 means "no cap": the background of a whole film is longer than one scene
     this.limit = o.limit === 0 ? 0 : (o.limit || 15);
     this.onFile = o.onFile || (() => {});
+    /* Хозяину полезно знать, что звук сменился целиком (порезали, откатили, загрузили), а не
+       только что передвинули метки: только так запомненный между запусками кусок совпадает с
+       тем, что человек видит. getOrig достает целый файл, когда его попросили кнопкой «Откат»
+       после запуска с запомненным куском: до этой кнопки весь файл памяти не нужен. */
+    this.onBuf = o.onBuf || null;
+    this.getOrig = o.getOrig || null;
+    this._origPending = false; this._piece = null;
     this.whereLabel = o.whereLabel || null;   // where this file lives: the place is known here, not by name
     this.say = o.onNotice || (m => toast(m));
     // the owner may want a calmer start than the hard cap (LipSync selects 12 s of a long song), a soft
@@ -702,14 +709,20 @@ export class AudioTrimmer {
       ? 'Тем же выделением отметьте кусок, который нужно убрать: маркеры слева и справа - начало и конец. Нажмите «Вырезать и склеить» - остаток склеится, а маркеры встанут на место склейки.'
       : 'Выделите, что оставить в клипе, и нажмите «Оставить выделенное» - остальное аудио уберётся.';
   }
-  async setFile(f, silent) {
+  async setFile(f, silent, piece) {
     if (!f) return;
     this.stop();
     try { this.buf = await (actx = actx || new AudioContext()).decodeAudioData(await f.arrayBuffer()); }
     catch { this.say('Не удалось прочитать этот аудиофайл'); return; }
-    this.name = f.name; this.dur0 = this.buf.duration;
-    this.buf0 = this.buf; this.name0 = f.name;   // what the file was when it came in: «Откат» returns to this
-    const cap = this.preselect ? Math.min(this.dur0, this.preselect)
+    /* piece: этот файл - уже отрезанный кусок, принесённый из прошлого запуска, а не целое
+       аудио. Целое тогда остаётся лежать в хранилище и раскодируется только по кнопке
+       «Откат»: раскод всей песни на 433 с при каждом запуске - та самая нагрузка, а метки
+       куска, приложенные к началу целого файла, выглядят как сброшенный выбор. */
+    this.name = (piece && piece.name) || f.name; this.dur0 = this.buf.duration;
+    this.buf0 = piece ? null : this.buf; this.name0 = this.name;   // what the file was when it came in: «Откат» returns to this
+    this._origPending = !!piece; this._piece = piece ? f : null;   // целый файл есть в хранилище, но в памяти его ещё нет
+    const cap = piece ? this.dur0
+      : this.preselect ? Math.min(this.dur0, this.preselect)
       : (this.limit > 0 ? Math.min(this.dur0, this.limit) : this.dur0);
     this.start = 0; this.end = cap; this.undo = []; this._pan = null;
     this.zoom = 1; this.q('.at-zr').value = 1; paintRange(this.q('.at-zr'));
@@ -720,6 +733,7 @@ export class AudioTrimmer {
     this._peaks(); this._paint(); this._sync();
     if (!silent) this.out();
     this.busy = false;
+    this.onBuf?.(this);   // sound itself changed (not just the markers): the owner may want to remember it
   }
   _peaks() {
     const ch = this.buf.getChannelData(0), N = 900, step = Math.max(1, Math.floor(ch.length / N));
@@ -808,7 +822,9 @@ export class AudioTrimmer {
     this.q('.at-keep').disabled = this.q('.at-keep').disabled || busy;
     this.q('.at-play').disabled = busy;
     this.q('.at-save').disabled = !on || busy;
-    this.q('.at-und').disabled = !(on && this.buf0 && this.buf !== this.buf0);   // live only while the sound differs from the original
+    // живой, пока звук отличается от целого файла; после запуска с запомненным куском целого
+    // файла в памяти ещё нет, но откат всё равно возможен - он дойдёт до хранилища
+    this.q('.at-und').disabled = !(on && (this._origPending || (this.buf0 && this.buf !== this.buf0)));
     const back = this.q('.at-back'); if (back) back.disabled = !(on && this.undo.length);
     // полоса прокрутки окна стоит под волной всё время, пока аудио загружено: при приближении
     // у неё появляется рукоятка, но сама строка не всплывает и ряды под волной не прыгают
@@ -854,6 +870,7 @@ export class AudioTrimmer {
     this.end = Math.min(Math.max(pair[1], this.start + .1), this.dur0);
     this._pan = null;
     this._peaks(); this._sync(); this.out();
+    this.onBuf?.(this);   // сам звук изменился - хозяину стоит запомнить новый кусок
   }
   /* the file the rest of the program should use: the audio as it stands now, cut to the selection */
   out() {
@@ -864,6 +881,18 @@ export class AudioTrimmer {
     this.onFile(f, this);
     return f;
   }
+  /* Весь звук, который сейчас в приборе, а не только выделенное: этот файл хозяину нужно
+     запомнить между запусками. Без него возвращался целый файл, метки куска прилагались к
+     его началу (выбор выглядел сброшенным), и при каждом старте раскодировались все 433 с.
+     null - когда звук не меняли; когда целый файл ещё не раскодирован, отдаём тот кусок,
+     с которого сидели, чтобы сохранение его не перетирало. */
+  currentFile() {
+    if (!this.buf) return null;
+    if (this._origPending) return this._piece || null;
+    if (this.buf === this.buf0) return null;
+    const stem = this.name.replace(/\.[a-z0-9]+$/i, '').replace(/(-фрагмент)+$/g, '');
+    return new File([wavSlice(this.buf, 0, this.buf.duration)], stem + '-фрагмент.wav', { type: 'audio/wav' });
+  }
   /* One step back: every edit leaves a copy in the stack, «Откат» returns to the original at once. */
   undoStep() {
     const s = this.undo.pop();
@@ -873,9 +902,10 @@ export class AudioTrimmer {
     this.start = Math.min(s.start, this.dur0); this.end = Math.min(s.end, this.dur0);
     this._pan = null;
     this._peaks(); this._sync(); this.out();
+    this.onBuf?.(this);   // шагнули назад - значит и запоминаемый кусок стал другим
     this.say(this.undo.length ? 'Вернул последнее изменение' : 'Вернул последнее изменение: аудио как было');
   }
-  clear() { this.stop(); this.buf = null; this.dur0 = 0; this.start = this.end = 0; this.cut = null; this.undo = []; this.name = ''; this.zoom = 1; this._sync(); }
+  clear() { this.stop(); this.buf = null; this.dur0 = 0; this.start = this.end = 0; this.cut = null; this.undo = []; this.name = ''; this.zoom = 1; this.buf0 = null; this._origPending = false; this._piece = null; this._sync(); this.onBuf?.(this); }
   /* Одно место, где прибор говорит «сейчас слушаю слова». Пока идёт распознавание, ▶
      «Прослушать выделенное» спит: человек не должен вторым звуком заглушать то, что
      машина в этот момент слушает сама. Снимается в любом исходе - и когда слова пришли,
@@ -1176,7 +1206,16 @@ export class AudioTrimmer {
         b.disabled = false; b.textContent = '💾 Сохранить';
       }
     };
-    this.q('.at-und').onclick = () => {
+    this.q('.at-und').onclick = async () => {
+      if (!this.buf0 && this._origPending) {
+        /* Целый файл с прошлого запуска лежит в хранилище и ещё не раскодирован: он просится
+           наружу ровно здесь - по явной кнопке, а не при каждом запуске программы. */
+        const o = this.getOrig ? await this.getOrig() : null;
+        if (!(o instanceof File)) { this.say('Целый файл этого аудио не сохранился: откатывать нечего'); return; }
+        await this.setFile(o);
+        this.say('Откат: аудио снова такое, каким оно было загружено');
+        return;
+      }
       if (!this.buf0 || this.buf === this.buf0) { this.say('Аудио и так целое - откатывать нечего'); return; }
       // one button, one meaning: the sound exactly as it arrived, every cut and every descent gone
       this.stop(); this.buf = this.buf0; this.dur0 = this.buf0.duration; this.name = this.name0 || this.name;
