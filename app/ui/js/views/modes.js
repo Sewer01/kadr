@@ -3525,6 +3525,10 @@ export function makeRefMode(cfg) {
           bPlan.title = f ? bPlanTip : 'Трека в карточке «Аудио» нет: положите музыку туда - она одна на весь клип, и от её длины считаются сцены';
         };
         root._clipPaint = clipPaint; clipPaint();
+        /* трек из памяти ложится в карточку позже, чем она собрана: строка «Трек: …» и волна
+           должны догнать его сами, иначе клип стоит с «трека нет» наяву. */
+        const clT = setInterval(() => { if (root._scTrack) { clearInterval(clT); return; } if (trackFile()) clipPaint(); }, 1200);
+        setTimeout(() => clearInterval(clT), 300000);
         const gen = () => { const g = $('.field-btns button', srCard); if (g) g.click(); };
         bPlan.onclick = async () => {
           if (!trackFile()) { toast('Сцены считаются от трека: положите музыку в карточку «Аудио» - она одна на весь клип'); return; }
@@ -3793,7 +3797,11 @@ export function makeRefMode(cfg) {
         lp.onchange = e => { root._loop = e.target.checked; if (root._save) root._save(); };
         Object.defineProperty(root, '_trim', { get: () => frow._tr, configurable: true });
         root._faudsSync = syncFilm;
-        root._filmFiles = () => frow.files.slice();
+        root._filmFiles = () => { const a = frow.files.slice(); if (a[0]) return a;
+          /* фон мог остаться в общем тайле <Audio 1>: память браузера раскладывается позже
+             сборки ряда, и ряд к этому моменту уже отказался ждать. Трек при этом на экране
+             есть - значит читать надо отсюда, иначе клип скажет «трека нет» наяву. */
+          const s = $('.rm-auds .slot', root); return s && s._file ? [s._file] : []; };
         const s0 = $('.rm-auds .slot', root);   // a restored project may already carry the film's sound
         if (s0 && s0._file) { frow.set(0, s0._file); } else { syncFilm(); }
         /* Фон, вернувшийся в старый тайл без ведома ряда (память браузера раскладывается
@@ -3801,8 +3809,8 @@ export function makeRefMode(cfg) {
         let adoptN = 0;
         const adoptT = setInterval(() => {
           const s = $('.rm-auds .slot', root);
-          if (frow.files[0] || ++adoptN > 24) { clearInterval(adoptT); return; }
-          if (s && s._file) { clearInterval(adoptT); frow.set(0, s._file); }
+          if (frow.files[0] || ++adoptN > 600) { clearInterval(adoptT); return; }
+          if (s && s._file) { clearInterval(adoptT); frow.set(0, s._file); try { root.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) { } }
         }, 500);
       }
       if (!$('.mus-cap', musCard)) {   // how many pieces of audio this place allows, said once and in words
