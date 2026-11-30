@@ -129,11 +129,15 @@
 .atrim .at-zl{flex:0 1 auto;min-width:0;max-width:min(100%,420px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-family:var(--mono);font-size:12px;color:#ffd34d;background:rgba(0,0,0,.45);border:1px solid var(--line-2);border-radius:8px;padding:3px 8px}
 
-.atrim .at-nums{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end}
+/* окна начала и конца - по размеру числа, а не на всю колонку: на 1fr они растягивались
+   примерно до 350 px ради четырёх знаков («433,2»), и из-за этого пластина «Длина видео»
+   уезжала в правый край и нависала над общим уровнем остальных рядов. Ряд собирается
+   слева в одну строку: поле, поле, пластина рядом - и справа остаётся пустое место. */
+.atrim .at-nums{display:flex;align-items:flex-end;gap:12px;flex-wrap:nowrap}
 
-.atrim .at-nums label{display:grid;gap:5px;font-size:12.5px;color:var(--dim)}
+.atrim .at-nums label{display:grid;gap:5px;font-size:12.5px;color:var(--dim);flex:0 0 120px;min-width:0}
 
-.atrim .at-nums .at-box{border:1px solid var(--line);border-radius:12px;padding:8px 12px;min-width:126px}
+.atrim .at-nums .at-box{border:1px solid var(--line);border-radius:12px;padding:8px 12px;min-width:126px;flex:0 0 auto}
 
 .atrim .at-nums .at-cap{display:block;color:var(--dim);font-size:11.5px}
 
