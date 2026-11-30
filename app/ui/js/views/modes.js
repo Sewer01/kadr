@@ -3532,7 +3532,22 @@ export function makeRefMode(cfg) {
           root._scPlan = Math.max(2, Math.min(SCENES_MAX, Math.round(span / Math.max(lim.min, lim.max))));
           clipPaint();
           if (!(srWin.sc && srWin.sc.value.trim())) { toast('Сначала опишите в «Сценарии», что происходит в клипе'); return; }
+          /* Передача Сценаристу - не мгновенная: сначала слушается трек, потом он пишет сцены,
+             и это минуты. Без этой строки человек видит пустоту и жмёт кнопку ещё раз. */
+          const g0 = $('.field-btns button', srCard), was0 = g0 ? String(g0.textContent || '') : '';
+          bPlan.disabled = true;
           gen();
+          setTimeout(() => toast('Сцены по треку: Сценарист слушает трек и пишет ' + root._scPlan + ' сцен. Это минуты - страница не висит; чем он занят, показывает кнопка «'
+            + was0.trim() + '» в карточке «Сценарий».'), 700);
+          const t0 = Date.now();
+          const tick = setInterval(() => {
+            const back = g0 && String(g0.textContent || '') === was0 && Date.now() - t0 > 2000;
+            if (!g0 || back || Date.now() - t0 > 900000) {
+              clearInterval(tick);
+              bPlan.disabled = !trackFile();
+              cvHint.textContent = 'Сцены от Сценариста должны лежать в карточке «Сцены». Чего-то нет - посмотрите чат Сценариста: его ответ там.';
+            }
+          }, 800);
         };
         /* Трек на весь ролик лежит в ряду карточки «Аудио»; аудио сцены - в другом ряду,
            волне нужен именно ряд ролика. */
