@@ -619,28 +619,34 @@ export class AudioTrimmer {
       '<button class="at-fd" type="button" data-f="r" title="Плавно стихает: полная громкость у левого маркера - тишина у правого. За краями выделенного звук не меняется."><svg viewBox="0 0 20 14" aria-hidden="true"><path d="M19 13V11h-4V8h-4V5h-4V2H1"/></svg></button>' +
       '</div>' +
       '<div class="at-ph" hidden></div></div>' +
-      /* Линейка смещения окна стоит отдельной строкой ПОД волной - так же, как у ленты
-         видеостенда есть своя полоса прокрутки под кадрами. В ряду масштаба ей не место:
-         её появление и растущая подпись перестраивали ряд, ползунок масштаба менял ширину
-         посреди перетаскивания, и рука уезжала с рукоятки. */
-      '<div class="at-pan" hidden><span>Какую часть аудио показывает волна:</span>' +
-      '<input type="range" class="at-pp" min="0" max="1000" step="1" value="0" title="Тяните, когда приближено: волна пойдёт за рукой"></div>' +
+      /* Полоса прокрутки окна стоит строкой под волной - тем же приёмом, что полоса под лентой
+         «Монтажа»: настоящая системная полоса элемента с overflow-x (общий класс hscroll), а не
+         свой ползунок. В ряду масштаба ей не место: её появление и растущая подпись перестраивали
+         ряд, ползунок масштаба менял ширину посреди перетаскивания, и рука уезжала с рукоятки. */
+      '<div class="at-scr hscroll" hidden><i></i></div>' +
       '<div class="at-modes"><button class="on" type="button" data-m="clip" title="Выбор фрагмента: то, что выделено, пойдёт в клип">Выбор фрагмента</button>' +
       '<button type="button" data-m="cut" title="Вырезание: отметить кусок теми же маркерами, убрать его и склеить остаток">Вырезание</button>' +
       '<button type="button" data-m="fade" title="Затухание: внутри выделенного появятся две лесенки - спуск или подъём от одного маркера до другого">Затухание</button></div>' +
       '<div class="at-hint"></div>' +
-      '<div class="at-acts"><button class="btn pri at-keep" type="button" disabled>Оставить выделенное</button>' +
-      '<button class="btn at-paus" type="button" disabled>Убрать паузы</button>' +
-      '<button class="btn at-voc" type="button" disabled>Отделить голос</button>' +
-      '<button class="btn at-und" type="button" disabled title="Вернуть аудио ровно таким, каким оно было загружено: все спуски, разрезы и чистки пауз отменятся">Откат</button>' +
-      '<button class="btn at-back" type="button" disabled title="Вернуть последнее изменение аудио - один шаг, а не всё сразу">Шаг назад</button>' +
-      '<button class="btn at-save" type="button" disabled title="Сохранить: выделенный кусок фиксируется, и его слова дослушиваются один раз. Кнопки переслушивания на это время замолкают. Пока вы просто двигаете метки, ничего не распознаётся">💾 Сохранить</button></div>' +
+      /* Кнопки ряда действий - та же пилюля, что в «Монтаже» (btn mini): в узком ряду большие
+         кнопки не умещаются, а высота цели от этого не упала - ряд стал той же высоты, что пилюли
+         «Монтажа», и тексты в них переносятся (.card .btn), а не режутся */
+      '<div class="at-acts"><button class="btn mini pri at-keep" type="button" disabled>Оставить выделенное</button>' +
+      '<button class="btn mini at-paus" type="button" disabled>Убрать паузы</button>' +
+      '<button class="btn mini at-voc" type="button" disabled>Отделить голос</button>' +
+      '<button class="btn mini at-und" type="button" disabled title="Вернуть аудио ровно таким, каким оно было загружено: все спуски, разрезы и чистки пауз отменятся">Откат</button>' +
+      '<button class="btn mini at-back" type="button" disabled title="Вернуть последнее изменение аудио - один шаг, а не всё сразу">Шаг назад</button>' +
+      '<button class="btn mini at-save" type="button" disabled title="Сохранить: выделенный кусок фиксируется, и его слова дослушиваются один раз. Кнопки переслушивания на это время замолкают. Пока вы просто двигаете метки, ничего не распознаётся">💾 Сохранить</button></div>' +
       '<div class="at-pz" hidden><span>Паузы длиннее</span><input type="number" class="at-pm" value="0,6" step="0.1" min="0.2" max="5">' +
       '<span>с сократить до</span><input type="number" class="at-pk" value="0,25" step="0.05" min="0.05" max="2"><span>с</span>' +
       '<b class="at-pzi"></b><button class="btn mini pri at-pgo" type="button" disabled>Убрать</button></div>' +
-      '<div class="at-zoom"><span>Резать удобнее с приближением:</span><button class="btn mini at-zm" type="button">−</button>' +
-      '<input type="range" class="at-zr" min="1" max="40" step="1" value="1"><button class="btn mini at-zp" type="button">+</button>' +
-      '<span class="at-zl">весь фрагмент</span><button class="btn mini at-z0" type="button">Весь фрагмент</button></div>' +
+      /* Ряд масштаба компактный, как в «Монтаже»: короткое слово, две маленькие кнопки, небольшой
+         ползунок и короткая плашка вместо длинной подсказки. Подсказка и так стоит строкой выше
+         (.at-hint), а длинный текст в этом ряду раньше двигал ползунок под рукой. */
+      '<div class="at-zoom"><span>Приближение</span><button class="btn mini at-zm" type="button" title="Мельче: показать более длинный кусок">−</button>' +
+      '<input type="range" class="at-zr" min="1" max="40" step="1" value="1" title="Крупнее масштаб - точнее резать по времени"><button class="btn mini at-zp" type="button" title="Крупнее">+</button>' +
+      '<button class="btn mini at-z0" type="button" title="Показать весь фрагмент целиком">Весь фрагмент</button>' +
+      '<span class="at-zl">весь фрагмент</span></div>' +
       '<div class="at-nums"><label>Начало, с<input type="text" inputmode="decimal" class="at-a" placeholder="0,0" disabled></label>' +
       '<label>Конец, с<input type="text" inputmode="decimal" class="at-b" placeholder="15,0" disabled></label>' +
       '<div class="at-box"><span class="at-cap">' + this.lenLabel + '</span><b class="at-dur">—</b></div></div>' +
@@ -667,8 +673,25 @@ export class AudioTrimmer {
   _zinfo() {
     if (this.zoom <= 1.02) return 'весь фрагмент';
     const [a, b] = this.view();
-    return 'видно ' + a.toFixed(1).replace('.', ',') + '–' + b.toFixed(1).replace('.', ',') + ' с из ' +
-      Math.round(this.dur0) + ' · ×' + this.zoom;
+    /* Короткая плашка, как в ряду масштаба «Монтажа»: длина текста не должна трогать ширину
+       ползунка, поэтому и цифр здесь ровно столько, сколько нужно руке. */
+    return '×' + this.zoom + ' · видно ' + a.toFixed(1).replace('.', ',') + '–' + b.toFixed(1).replace('.', ',') + ' с';
+  }
+  /* Доля окна между началом аудио и местом, где окно ещё может встать: то, что показывает
+     рукоятка полосы прокрутки. */
+  _panFrac() {
+    const d = this.dur0 || 1, span = d / Math.max(1, this.zoom), free = Math.max(.001, d - span);
+    return Math.min(1, Math.max(0, this.view()[0] / free));
+  }
+  /* Заглушка полосы шире волны ровно во столько раз, во сколько приближено: рукоятка полосы тогда
+     показывает, какую часть аудио видно, а системные стрелки сдвигают окно на один шаг. */
+  _scrFit(W) {
+    const scr = this.q('.at-scr');
+    if (!scr || scr.hidden) return;
+    const w = Math.max(0, Math.round((W || (this.cv && this.cv.clientWidth) || 0) * this.zoom));
+    const inner = scr.firstElementChild;
+    // пишем только когда размер правда сменился: каждая лишняя запись будит перерисовку ряда
+    if (inner && inner.offsetWidth !== w) inner.style.width = w + 'px';
   }
   fracAt(t) { const [a, b] = this.view(); return (t - a) / Math.max(.001, b - a); }
   tAt(p) { const [a, b] = this.view(); return a + p * (b - a); }
@@ -721,6 +744,7 @@ export class AudioTrimmer {
       this._cvKey = key;
       this.cv.width = W * dpr; this.cv.height = H * dpr; this.cv.style.width = W + 'px'; this.cv.style.height = H + 'px';
     }
+    this._scrFit(W);   // ширина волны могла измениться (карточку развернули) - заглушка полосы за ней
     const g = this.g; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     const [a, b] = this.view(), P = this.peaks || [], n = P.length || 1, mid = H / 2;
     g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent') || '#6d8cff';
@@ -786,18 +810,18 @@ export class AudioTrimmer {
     this.q('.at-save').disabled = !on || busy;
     this.q('.at-und').disabled = !(on && this.buf0 && this.buf !== this.buf0);   // live only while the sound differs from the original
     const back = this.q('.at-back'); if (back) back.disabled = !(on && this.undo.length);
-    // линейка смещения - своя строка под волной, нужна только когда волна показывает не всё
-    const panRow = this.q('.at-pan');
-    if (panRow) panRow.hidden = !(on && this.zoom > 1.02);
-    const pp = this.q('.at-pp');
-    if (pp) {
-      const free = Math.max(1, this.dur0 - this.dur0 / this.zoom);
-      const a = this.view()[0];
-      /* Рукоятку пишем только когда её не держит рука: запись значения посреди жеста и была
-         тем кругом, где ползунок спорит с пальцем. Сосредоточенный ползунок - тот же случай
-         при ходьбе с клавиатуры. */
-      if (!this._hand && document.activeElement !== pp) pp.value = String(Math.round(1000 * a / free));
-      paintRange(pp);
+    // полоса прокрутки окна - своя строка под волной, нужна только когда волна показывает не всё
+    const scr = this.q('.at-scr');
+    if (scr) {
+      scr.hidden = !(on && this.zoom > 1.02);
+      this._scrFit();          // сначала ширина заглушки: иначе рукоятку приткнёт к прежнему ряду
+      const max = scr.scrollWidth - scr.clientWidth;
+      if (max > 0) {
+        const at = Math.round(this._panFrac() * max);
+        /* Рукоятку пишем, только когда её не держит рука: запись посреди жеста и была тем кругом,
+           где полоса спорит с пальцем. Свою запись узнаём по числу в обработчике scroll. */
+        if (!this._scrHand && Math.abs(scr.scrollLeft - at) > 1) { scr.scrollLeft = at; this._scrSet = scr.scrollLeft; }
+      }
     }
     // подпись ставим, только если текст правда другой: каждая лишняя запись заново меняет ширину ряда
     const zl = this.q('.at-zl'), zt = this._zinfo();
@@ -1073,25 +1097,24 @@ export class AudioTrimmer {
       this.say('Пауз убрано: ' + f.length + ' · стало короче на ' + left.toFixed(1).replace('.', ',') + ' с');
     };
     this.q('.at-back').onclick = () => this.undoStep();
-    if (this.q('.at-pp')) {
-      const pp = this.q('.at-pp');
-      /* Флаг «рука держит линейку». Пока он стоит, программа не пишет ни значение ползунка,
-         ни подпись: именно эта запись посреди жеста замыкала круг - движение ползунка
-         обновляло окно, окно переставляло ряд, ряд двигал рукоятку, и рука ехала не туда. */
-      pp.oninput = e => {
-        this._hand = true;
-        this._pan = Math.min(1, Math.max(0, (+e.target.value || 0) / 1000));
-        paintRange(e.target);
-        this._paint();   // за каждый шаг руки - только волна; подпись и ряд ждут конца жеста
-      };
-      pp.onchange = () => {
-        this._hand = false;
-        this.q('.at-zl').textContent = this._zinfo();   // цифры окна - один раз за жест
-      };
-      pp.addEventListener('pointerdown', () => { this._hand = true; });
-      pp.addEventListener('pointerup', () => { this._hand = false; });
-      pp.addEventListener('pointercancel', () => { this._hand = false; });
-      pp.addEventListener('blur', () => { this._hand = false; });
+    if (this.q('.at-scr')) {
+      const scr = this.q('.at-scr');
+      /* Полоса ведёт окно: доля прокрутки - это и есть место окна. Свою запись рукоятки узнаём по
+         числу, иначе полоса и окно спорили бы посреди жеста и рука уезжала бы с рукоятки. */
+      scr.addEventListener('scroll', () => {
+        const max = scr.scrollWidth - scr.clientWidth;
+        if (max <= 0 || !this.dur0 || this._scrHand) return;
+        if (this._scrSet != null && Math.abs(scr.scrollLeft - this._scrSet) <= 1) return;
+        this._pan = Math.min(1, Math.max(0, scr.scrollLeft / max));
+        this._paint();   // за каждый шаг руки - только волна; ряд масштаба не перестраиваем
+        const zl = this.q('.at-zl'), zt = this._zinfo();
+        if (zl.textContent !== zt) zl.textContent = zt;   // цифры окна успвают за рукой
+      });
+      /* Пока рука держит полосу, программа не пишет её рукоятку - иначе она дернулась бы туда,
+         куда её уже перетащили. Отпускаем и по всей странице: палец уходит за край полосы. */
+      scr.addEventListener('pointerdown', () => { this._scrHand = true; });
+      addEventListener('pointerup', () => { this._scrHand = false; });
+      scr.addEventListener('pointercancel', () => { this._scrHand = false; });
     }
     this.q('.at-voc').onclick = async () => {
       if (!this.dur0 || this.busy) return;

@@ -99,7 +99,8 @@
 
 .mt-plus{position:absolute;left:5px;top:5px;background:var(--pink);color:#fff;border-radius:50%;width:20px;height:20px;display:grid;place-items:center;font-size:14px;line-height:1}
 
-.mt-strip{display:flex;gap:8px;min-height:60px;padding:4px 0 10px;overflow-x:auto}
+/* прокрутка ленты общая (.hscroll в base.css) - та же полоса, что теперь под волной аудио */
+.mt-strip{display:flex;gap:8px;min-height:60px;padding:4px 0 10px}
 .mt-item{flex:none}
 
 .mt-rh{position:absolute;right:0;top:0;bottom:0;width:10px;cursor:ew-resize;background:linear-gradient(90deg,transparent,var(--pink));opacity:.55;z-index:3}

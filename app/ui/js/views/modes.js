@@ -488,8 +488,9 @@ export const lTrim = new AudioTrimmer({
     b.type = 'button'; b.className = cls; b.textContent = txt; b.title = title; b.id = id;
     b.onclick = fn; top.append(b); return b;
   };
-  mk('a-change', 'Заменить', 'Выбрать другой файл; то, что уже поправили, останется', () => aFile.click());
-  mk('a-change a-del', 'Удалить', 'Убрать аудио из этого раздела', () => { removeClipAudio(); toast('Аудио удалено'); });
+  // пилюля та же, что кнопки «Монтажа» (btn mini): в строке прибора больших кнопок быть не должно
+  mk('btn mini a-change', 'Заменить', 'Выбрать другой файл; то, что уже поправили, останется', () => aFile.click());
+  mk('btn mini a-change a-del', 'Удалить', 'Убрать аудио из этого раздела', () => { removeClipAudio(); toast('Аудио удалено'); });
 })();
 export function removeClipAudio() {
   lTrim.clear();

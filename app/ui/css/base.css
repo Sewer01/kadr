@@ -529,6 +529,9 @@ body.no-notify .brand-mark{animation:none!important}
 
 .play svg{width:16px;height:16px;color:#fff}
 
+/* Класс .a-change живёт и в голых кнопках («Выбрать все», «Вернуть все»), поэтому свою коробку
+   он не теряет. Кнопки аудио-прибора берут пилюлю у «Монтажа» (btn mini): там же высота, отступы
+   и скругление, а .a-change оставляет за собой только конец строки. */
 .a-change{margin-left:auto;font-size:12.5px;color:var(--muted);font-weight:600;padding:7px 11px;border-radius:9px;border:1px solid var(--line-2);white-space:nowrap}
 
 .a-change:hover{color:var(--text);border-color:var(--accent)}
@@ -552,6 +555,11 @@ body.no-notify .brand-mark{animation:none!important}
 .wave .sel:active{cursor:grabbing}
 
 .btn.mini{padding:5px 10px;font-size:12px}
+
+/* Общая горизонтальная полоса прокрутки ленты: системная полоса элемента с overflow-x - ровно та,
+   что стоит под лентой «Монтажа». Она тонкая, на всю ширину и со стрелками по краям сама по себе,
+   поэтому своей разметки под лентой не нужно, а рукоятка ведёт окно за пальцем без скачков. */
+.hscroll{overflow-x:auto;overflow-y:hidden;width:100%}
 
 .m .pm{grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 
