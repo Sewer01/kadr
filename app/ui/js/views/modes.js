@@ -1,14 +1,14 @@
 import { API, postJSON } from '../core/net.js';
-import { $, $$, GB, ICON_AUD, ICON_IMG, ICON_VID, confirmBox, copyText, foldSlots, isImage, normItem, noteMsg, paintRange, sceneReconcile, toast, warn, warnSoon, watchSlots } from '../core/util.js';
+import { $, $$, GB, ICON_AUD, ICON_IMG, ICON_VID, confirmBox, copyText, foldSlots, isImage, normItem, noteMsg, paintRange, sceneReconcile, sharedAudioCtx, toast, warn, warnSoon, watchSlots } from '../core/util.js';
 import { REF_HINT, STUDIO_CAPS, studioCaps } from '../core/modes.js';
 import { LIB, MEM, QUEUE, abuf, audioName, byId, memFile, memSave, openId, openItem, registerViews, setClipAudio, setUpJob, views } from '../core/state.js';
 import { goTo, onNav } from '../core/tabs.js';
 import { AudioRow, AudioTrimmer, VideoTrimmer, actx, wavSlice, setActx } from '../ui/audio.js';
 import { ASPECTS, QUALITY, QUALITY_ALL, loraForm, mountLoras, paramsCard, r32, resFor, seedForm, sizeForm, useSeed } from '../ui/params.js';
 import { previewPanel } from '../ui/preview.js';
-import { audioTokens, ownWords, scenarioResolvers, scenarioSheetResolvers, scenarioTagRow, scenarioWindow, sceneAudioPlan } from '../ui/scenario.js';
+import { audioTokens, ownWords, scenarioResolvers, scenarioSheetResolvers, scenarioTagRow, scenarioWindow, sceneAudioPlan, studioTagSet } from '../ui/scenario.js';
 import { fitAspect, fitSlot, repeatRefs, resetSlot, wireDrop, wireSlotSwap } from '../ui/slots.js';
-import { AG, agAttachFile, agCarry, agCtx, agDraftOut, agGenerate, agGo, agMakeBtn, agPickTarget, agRefWarn, agScenesText, agStatus, agWords, agWordsFor, hGrip, hGripAfter, setChatAudio, showAudioBox, speechReady, wordsIntoPrompt } from './agent.js';
+import { AG, agAttachFile, agCarry, agCtx, agDraftOut, agGenerate, agGo, agMakeBtn, agPickTarget, agRefWarn, agScenesText, agStatus, agWords, agWordsFor, hGrip, hGripAfter, setChatAudio, showAudioBox, speechReady, WORDS_MAX, wordsCap, wordsIntoPrompt } from './agent.js';
 import { transcribeWav } from '../ui/mic.js';
 import { addToLib, closeViewer, openUpscale, openViewer, renderLib, setFav } from './library.js';
 import { mdStart } from './models.js';
@@ -1567,7 +1567,11 @@ export function makeRefMode(cfg) {
           se.style.color = sec > 15 ? 'var(--pink)' : '';
           se.title = `Длительность этой сцены: ${sec} с` + (sec > 15 ? ' · длинный режим: модель обучена до 15 с' : '') + (own ? ` · кусок аудио ${mmss(st + from)}–${mmss(st + to)}` : '');
         }
-        $('.sc-win', c).textContent = '';
+        /* В клипе герой - трек, поэтому карточка сцены говорит, какой её кусок музыки:
+           по этим границам сцены режет «Сцены по треку» и по ним же сцена берёт звук.
+           Другим режимам эта строка не нужна - там она пустая, как была. */
+        $('.sc-win', c).textContent = (cfg.clipScenes && own && (root._scTrack || st))
+          ? 'трек ' + mmss(st + from) + '-' + mmss(st + to) : '';
       });
       const t = total(); $('.lm-total', root).textContent = `≈ ${Math.round(t)} с в итоге`; S.dur = Math.round(t);
       const dur = root._adur;
@@ -1894,7 +1898,13 @@ export function makeRefMode(cfg) {
       if (cfg.clipScenes && !root._fillOnly && list.length > 1) {
         const W = Math.round(root._scSpan || root._scTrack || 0);
         const clean = list.filter(x => x && typeof x.prompt === 'string');
-        if (W > 0 && clean.length > 1) {
+        const plan = root._scForce || null;   // участки, по которым человек звал «Сцены по треку»
+        root._scForce = null;                 // план одноразовый: следующие правки длин решает человек
+        if (plan && clean.length === plan.length) {
+          /* Участки уже посчитаны и слова розданы сценам по ним: длительность берём из плана,
+             иначе модель своими числами сдвинет границы, и строка песни уедет в соседний кусок. */
+          list = clean.map((x, i) => Object.assign({}, x, { sec: plan[i].sec }));
+        } else if (W > 0 && clean.length > 1) {
           list = fitScenes(clean.map(x => Object.assign({}, x)), W, sl ? sl.min : 3, sl ? sl.max : 15, sl ? sl.cnt : 0);
         }
       }
@@ -1906,11 +1916,15 @@ export function makeRefMode(cfg) {
       const same = $$('.sc', root);
       if (same.length === list.length && list.every(x => x && typeof x.prompt === 'string')) {
         const tags = s => new Set(((s || '').match(/<(?:Audio|Picture)\s*\d+>/g) || []));
+        const real = studioTagSet(root);   // полки, под которыми правда лежит файл
+        const key = t => String(t).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
         const back = [];
         same.forEach((c, i) => {
           const x = list[i], ta = $('textarea', c); if (!ta) return;
           const had = tags(ta.value), got = tags(x.prompt);
-          const lost = Array.from(had).filter(t => !got.has(t));
+          /* Потерянный тег возвращается в текст только если под ним лежит файл: тег без файла
+             возвращать нельзя - на нём движок останавливает запуск. */
+          const lost = Array.from(had).filter(t => !got.has(t) && real.has(key(t)));
           ta.value = (String(x.prompt).trim() + (lost.length ? ' ' + lost.join(' ') : '')).trim();
           if (Math.round(x.sec) > 15) window.sceneLongOn(c, true);
           const sec = Math.min(window.sceneCap(c), Math.max(3, Math.round(x.sec) || 0));
@@ -3298,14 +3312,29 @@ export function makeRefMode(cfg) {
         min: Math.min(lim.min, lim.max), max: Math.max(lim.min, lim.max),
         cnt: lim.how === 'man' ? Math.max(1, Math.min(SCENES_MAX, lim.n | 0)) : 0,
       });
+      const fmtSc = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+      /* Участки трека и их слова - то, что посчитала и услышала кнопка «Сцены по треку».
+         Слова режет общий wordsCap, но лимит делится между участками: список из десяти
+         куплетов иначе съел бы весь контекст модели, и она начала бы обрезать ответ. */
+      const scSegLine = () => {
+        const segs = root._scSegs || [];
+        const cap = Math.max(140, Math.floor(WORDS_MAX / Math.max(1, segs.length)));
+        const lines = segs.map((g, i) => 'сцена ' + (i + 1) + ' = ' + fmtSc(g.a) + '-' + fmtSc(g.b) + ' (' + g.sec + ' с): '
+          + (g.words ? 'слова' + (g.lang ? ' (' + g.lang + ')' : '') + ': «' + wordsCap(g.words, cap) + '»' : 'без слов - проигрыш'));
+        return ', режь трек ровно на ' + segs.length + ' сцен по этим участкам и верни ровно ' + segs.length + ' сцен: '
+          + lines.join('; ')
+          + '. Пиши каждую сцену по смыслу и настроению ИМЕННО слов её участка, длительность сцены - ровно длительность участка;'
+          + ' где слов нет (проигрыш) - пения и речи не выдумывай, только движение под музыку';
+      };
       root._scWords = () => root._fillOnly
         ? ', верни список ровно из тех же сцен и в том же порядке: там, где описание уже есть, повтори его слово в слово, а пустые сцены допиши по музыке и общему смыслу клипа'
-        : root._scPlan ? (root._clSel && root._scSpan && root._scSpan !== root._scTrack
-            ? ', режь на сцены кусок трека с ' + root._clSel[0] + ' по ' + root._clSel[1] + ' секунд: всего '
-              + root._scPlan + ' сцен, закрой этот кусок целиком'
-            : ', всего ' + root._scPlan + ' сцен на трек длиной ' + root._scTrack + ' секунд - закрой трек целиком')
-          : lim.how === 'man' ? ', всего не больше ' + root._scLimits().cnt + ' сцен'
-            : ', сколько сцен - реши сам по смыслу: обычно хватает 2-8, больше 10 не пиши, если человек прямо не просил, и не меньше двух';
+        : (root._scPlan && (root._scSegs || []).length) ? scSegLine()
+          : root._scPlan ? (root._clSel && root._scSpan && root._scSpan !== root._scTrack
+              ? ', режь на сцены кусок трека с ' + root._clSel[0] + ' по ' + root._clSel[1] + ' секунд: всего '
+                + root._scPlan + ' сцен, закрой этот кусок целиком'
+              : ', всего ' + root._scPlan + ' сцен на трек длиной ' + root._scTrack + ' секунд - закрой трек целиком')
+            : lim.how === 'man' ? ', всего не больше ' + root._scLimits().cnt + ' сцен'
+              : ', сколько сцен - реши сам по смыслу: обычно хватает 2-8, больше 10 не пиши, если человек прямо не просил, и не меньше двух';
       /* Что Сценарист должен знать о метках сцен. Сам он их не ставит, но обязан писать
          так, чтобы они не врели: где поют - слова попадают в куплет или припев этого
          куска трека, где проигрыш - пения и речи быть не должно. */
@@ -3394,6 +3423,7 @@ export function makeRefMode(cfg) {
          музыке, и даёт две кнопки Сценаристу: разложить трек на сцены и дописать те
          сцены, где текста ещё нет. Трек кладут в карточку «Музыка»: он один на клип. */
       root._scPlan = 0; root._scTrack = 0; root._fillOnly = 0; root._scSpan = 0;
+      root._scSegs = null; root._scForce = null;   // участки трека и их слова от кнопки «Сцены по треку»
       if (cfg.clipScenes) {
         /* Отдельной карточки «Клип» больше нет: кнопка «Сцены по треку» относится
            к фону и встаёт в блоке Audio 1 карточки «Аудио» под строкой «Начать с»,
@@ -3403,7 +3433,7 @@ export function makeRefMode(cfg) {
         const bPlan = document.createElement('button');
         bPlan.className = 'btn mini'; bPlan.type = 'button';
         bPlan.textContent = 'Сцены по треку';
-        bPlan.title = 'Число сцен считается от длины трека и ваших границ длительности, и Сценарист тут же пишет сцены.';
+        bPlan.title = 'Кусок трека (или весь трек) режется на участки по вашим границам длительности, слова каждого участка распознаются, и Сценарист пишет сцену по смыслу именно этих слов - ровно на длительность участка.';
         const bPlanTip = bPlan.title;
         /* Волна рисуется здесь же, из файла: по ней видно, где трек густой и где пустой.
            Кусок выделяется мышью - тогда Сценарист режет на сцены этот кусок, а не весь
@@ -3530,42 +3560,122 @@ export function makeRefMode(cfg) {
         const clT = setInterval(() => { if (root._scTrack) { clearInterval(clT); return; } if (trackFile()) clipPaint(); }, 1200);
         setTimeout(() => clearInterval(clT), 300000);
         const gen = () => { const g = $('.field-btns button', srCard); if (g) g.click(); };
+        /* Память слов участков - та же мысль, что у «Клипа» со своей песней: ключем служит
+           имя трека и границы куска (одного имени мало: одна песня нарезана по-разному),
+           поэтому повторная кнопка не гоняет распознавание по второму разу. */
+        const segCache = nm => { try { const c = JSON.parse(localStorage.getItem('h3-clip-segwords') || 'null'); return (c && c.name === nm && c.segs) || {}; } catch (e) { return {}; } };
+        const segPut = (nm, k, o) => {
+          try { const c = segCache(nm); c[k] = o; localStorage.setItem('h3-clip-segwords', JSON.stringify({ name: nm, segs: c })); } catch (e) { }
+        };
+        /* Слова каждого участка трека. Сервер распознавания меток времени НЕ отдаёт:
+           /api/speech/transcribe возвращает одну строку текста без таймкодов, и просить их
+           не у чего. Поэтому слушаем каждый участок отдельным запросом - wavSlice режет буфер
+           трека ровно по границам сцены, и whisper слышит только этот кусок. Буфер держится
+           только время распознавания: трек может быть на пять минут. */
+        const clipSegWords = async (segs, onStep) => {
+          const f = trackFile();
+          if (!f) return { ok: 0, bad: 0, why: 'трека в карточке «Аудио» нет' };
+          if (await speechReady()) return { ok: 0, bad: 0, why: 'распознавание речи не готово: раздел «Сценарист», строчка «Модель сценариста»' };
+          let buf = null;
+          try { buf = await sharedAudioCtx().decodeAudioData(await f.arrayBuffer()); }
+          catch (e) { return { ok: 0, bad: 0, why: 'трек не читается браузером: слова не услышаны' }; }
+          const nm = f.name || 'трек', cache = segCache(nm);
+          let ok = 0, bad = 0;
+          for (let i = 0; i < segs.length; i++) {
+            const g = segs[i], k = Math.round(g.a * 10) + '-' + Math.round(g.b * 10);
+            if (onStep) onStep(i + 1);
+            const c = cache[k];
+            if (c && String(c.text || '').trim()) { g.words = String(c.text).trim(); g.lang = c.lang || ''; if (g.words) ok++; continue; }
+            try {
+              /* wavSlice берёт (от, до), а не длительность: границы участка - время трека. */
+              const j = await transcribeWav(wavSlice(buf, g.a, g.b), 'auto');
+              g.words = String(j.text || '').trim();
+              g.lang = j.lang_name || j.lang || '';
+              segPut(nm, k, { text: g.words, lang: g.lang });
+              if (g.words) ok++; else g.why = '';
+            } catch (e) {
+              bad++; g.words = ''; g.why = (e && e.message) || 'распознавание не ответило';
+            }
+          }
+          return { ok: ok, bad: bad, why: bad ? 'распознавание не ответило по ' + bad + ' участкам' : '' };
+        };
         bPlan.onclick = async () => {
+          if (root._scBusy) { toast('Сцены по треку ещё считаются: дождитесь, Сценарист уже работает'); return; }
           if (!trackFile()) { toast('Сцены считаются от трека: положите музыку в карточку «Аудио» - она одна на весь клип'); return; }
           const d = await trackDur();
           root._scTrack = d;
           if (!d) { toast('Длину трека прочитать не вышло - положите аудио заново'); clipPaint(); return; }
+          const mn = Math.min(lim.min, lim.max), mx = Math.max(lim.min, lim.max);
           /* Выделенный кусок важнее всего трека: человек сам отметил, что его интересует. */
           const sel = root._clSel;
-          const span = sel && sel[1] - sel[0] >= Math.max(lim.min, lim.max) ? sel[1] - sel[0] : d;
+          const useSel = !!(sel && sel[1] - sel[0] >= mx);
+          /* Время считаем от трека, а не от начала клипа: «Начать с» сдвигает, откуда клип
+             берёт музыку, и границы участков человек должен узнавать на волне. Музыки после
+             этого сдвига остаётся меньше, чем весит файл, - на столько и режем. */
+          const st0 = Math.max(0, parseFloat(($('.lm-start', root) || {}).value) || 0);
+          const span = useSel ? sel[1] - sel[0] : Math.max(mx, d - st0);
+          const tOff = st0 + (useSel ? sel[0] : 0);
           root._scSpan = span;
-          root._scPlan = Math.max(2, Math.min(SCENES_MAX, Math.round(span / Math.max(lim.min, lim.max))));
+          const n = Math.max(2, Math.min(SCENES_MAX, Math.round(span / mx)));
+          /* Границы участков считает тот же fitScenes, что подгоняет ответ Сценариста под
+             длину куска: сцены в сумме закрывают кусок без хвоста и без пустоты. */
+          const cut = fitScenes(Array.from({ length: n }, () => ({ sec: Math.max(mn, Math.min(mx, Math.round(span / n))) })),
+            Math.round(span), mn, mx, 0);
+          let acc = tOff;
+          const segs = cut.map(s => { const g = { sec: s.sec, a: acc, b: acc + s.sec, words: '', lang: '' }; acc += s.sec; return g; });
+          root._scPlan = segs.length;
           clipPaint();
+          root._scBusy = 1; bPlan.disabled = true;
+          /* Сначала слушаем слова каждого участка, и только потом зовём Сценариста: без
+           услышанных слов он пишет «видеоряд под музыку» и придумывает пение там, где проигрыш. */
+          let heard = { ok: 0, bad: 0, why: '' };
+          if (segs.length >= 8) {
+            /* Распознавание идёт по одному куску (на сервере одно живое распознавание),
+               и это минуты: человек должен знать об этом до тишины, а не после. */
+            toast('Слушаю слова ' + segs.length + ' участков трека - по одному куску за разом. Это '
+              + Math.max(1, Math.round(segs.length * 0.7)) + '+ минут, страницу не закрывайте; в следующий раз слова возьмутся из памяти.');
+          }
+          try {
+            heard = await clipSegWords(segs, k => {
+              cvHint.textContent = 'Слушаю слова участка ' + k + ' из ' + segs.length + ' (' + fmt(segs[k - 1].a) + '–' + fmt(segs[k - 1].b) + ')…';
+            });
+          } catch (e) {
+            root._scBusy = 0; bPlan.disabled = false;
+            cvHint.textContent = 'Слова участков не дослушаны: ' + ((e && e.message) || e) + '.';
+            toast('Слова участков не дослушаны: ' + ((e && e.message) || e) + '. Сцены можно написать обычной кнопкой «Новый сценарий».');
+            return;
+          }
+          root._scSegs = segs;
+          root._scForce = segs;   // ответ Сценариста обязан сесть ровно на эти участки
+          const wcnt = segs.filter(g => g.words).length;
+          if (!heard.ok) {
+            cvHint.textContent = 'Слов не услышано ни в одном участке (' + (heard.why || 'в треке нет пения') + '): Сценарист пишет по музыке и честно помечает участки как проигрыши.';
+          }
           /* Описания может и не быть: герой кнопки в том, что сцены рождаются из трека.
              Пустое окно заполняем основой от самого трека и идём дальше - человек успевает
              поправить текст, пока Сценарист читает. */
           if (srWin.sc && !srWin.sc.value.trim()) {
-            const nm = (trackFile() || {}).name || 'трек', mm = Math.floor(d / 60) + ':' + String(Math.round(d % 60)).padStart(2, '0');
-            srWin.sc.value = 'Клип по треку «' + nm + '» (' + mm + '). Сцен ' + root._scPlan + ', каждая по '
-              + Math.min(lim.min, lim.max) + '-' + Math.max(lim.min, lim.max) + ' с. Придумай, что происходит в клипе, по самой музыке и её словам: темп, настроение и смены в треке задают события и камеру.'
-              + ' Героя и место бери из карточки «Изображения героя и места», если там что-то лежит; слов из чужих песен не выдумывай.';
+            const nm = (trackFile() || {}).name || 'трек', mm = fmt(tOff) + '-' + fmt(tOff + span);
+            srWin.sc.value = 'Клип по треку «' + nm + '» (' + mm + '). Сцен ' + segs.length + ', каждая - свой участок трека; его слова перечислены в просьбе ниже. '
+              + 'Пиши сцену по смыслу и настроению именно этих слов и в ритм музыки; где слов нет - только движение под музыку, без пения и речи. '
+              + 'Героя и место бери из карточки «Изображения героя и места», если там что-то лежит; слов из чужих песен не выдумывай.';
             try { srWin.sc.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) { }
             toast('Описания не было: в «Сценарии» лежит основа от трека - её можно поправить, а Сценарист уже пишет.');
           }
-          /* Передача Сценаристу - не мгновенная: сначала слушается трек, потом он пишет сцены,
-             и это минуты. Без этой строки человек видит пустоту и жмёт кнопку ещё раз. */
+          /* Передача Сценаристу - не мгновенная: он пишет сцены по словам, и это минуты.
+             Без этой строки человек видит пустоту и жмёт кнопку ещё раз. */
           const g0 = $('.field-btns button', srCard), was0 = g0 ? String(g0.textContent || '') : '';
-          root._scBusy = 1; bPlan.disabled = true;
           gen();
-          setTimeout(() => toast('Сцены по треку: Сценарист слушает трек и пишет ' + root._scPlan + ' сцен. Это минуты - страница не висит; чем он занят, показывает кнопка «'
+          setTimeout(() => toast('Сцены по треку: участков ' + segs.length + ', слова услышаны в ' + wcnt
+            + (heard.why ? ' (' + heard.why + ')' : '') + '. Сценарист пишет их по этим словам - это минуты; чем он занят, показывает кнопка «'
             + was0.trim() + '» в карточке «Сценарий».'), 700);
-          const t0 = Date.now();
+          const tRun = Date.now();
           const tick = setInterval(() => {
-            const back = g0 && String(g0.textContent || '') === was0 && Date.now() - t0 > 2000;
-            if (!g0 || back || Date.now() - t0 > 900000) {
+            const back = g0 && String(g0.textContent || '') === was0 && Date.now() - tRun > 2000;
+            if (!g0 || back || Date.now() - tRun > 900000) {
               clearInterval(tick);
               root._scBusy = 0; bPlan.disabled = false;
-              cvHint.textContent = 'Сцены от Сценариста должны лежать в карточке «Сцены». Чего-то нет - посмотрите чат Сценариста: его ответ там.';
+              cvHint.textContent = 'Сцены от Сценариста должны лежать в карточке «Сцены»: у каждой в шапке - её участок трека. Чего-то нет - посмотрите чат Сценариста: его ответ там.';
             }
           }, 800);
         };

@@ -507,6 +507,63 @@ export function audioTokens(c, bs, film) {
   });
 }
 
+/* Теги файлов, которые РЕАЛЬНО лежат в студии в эту минуту: общие полки (по номеру места),
+   свои фото и песни сцен (их декада) и фон ролика <Audio 1..3>. Ответ Сценариста часто
+   называет номера, которых человек не клал: лёгкая модель честно повторяет правило инструкции
+   про «у сцены свои номера десятками» и пишет <Audio 10>, <Audio 11> там, где лежит только
+   фон. Дырявый номер движок не видит, и студия перед каждым запуском открывала окно «Движок не
+   увидит эти ссылки». Ссылка на файл ДРУГОЙ сцены законна (программа копирует файл в сцену,
+   которая его назвала), поэтому тег считается живым, если файл есть где угодно в ленте. */
+export function studioTagSet(root) {
+  const set = new Set();
+  if (!root) return set;
+  const add = t => set.add(String(t).toLowerCase().replace(/\s+/g, ' '));
+  $$('label.ref:not(.frame):not(.own)', root).forEach((r, j) => { if (r._file) add('Picture ' + (j + 1)); });
+  $$('.rm-imgs .slot', root).forEach((r, j) => { if (r._file) add('Picture ' + (j + 1)); });
+  $$('.rm-auds .slot', root).forEach((r, j) => { if (r._file) add('Audio ' + (j + 1)); });
+  $$('.rm-vids .slot', root).forEach((r, j) => { if (r._file) add('Video ' + (j + 1)); });
+  const fr = root._faudRow;
+  if (fr && fr.files) fr.files.forEach((f, j) => { if (f) add('Audio ' + (1 + j)); });
+  const films = (typeof root._filmFiles === 'function' ? root._filmFiles() : []) || [];
+  films.forEach((f, j) => { if (f) add('Audio ' + (1 + j)); });
+  $$('.sc', root).forEach((c, i) => {
+    const bs = (c && c._baseFixed) || (c && c._base) || 10 * (i + 1);
+    (c._files || []).forEach((f, j) => { if (f) add('Picture ' + (bs + j)); });
+    (c._auds || []).forEach((f, j) => { if (f) add('Audio ' + (bs + j)); });
+  });
+  return set;
+}
+
+/* Вырезать из текстов сцен теги, под которые в студии нет ни одного файла, и вернуть, что
+   убрано. Это лечение ответа Сценариста, а не проверки запуска: окно «Движок не увидит эти
+   ссылки» остаётся честным сигналом про настоящую дыру (файл убрали после ответа, номер
+   уехал при переносе), а не напоминанием о выдуманном теге при каждой генерации. */
+export function stripSceneTags(root) {
+  if (!root || root._restoring) return [];
+  const cards = $$('.sc', root);
+  if (!cards.length) return [];
+  const real = studioTagSet(root);
+  const tidy = s => s.replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+([,.;!?])/g, '$1').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const gone = [];
+  cards.forEach((c, i) => {
+    const ta = c.querySelector('textarea:not(.sc-draft)') || c.querySelector('textarea');
+    if (!ta || !ta.value) return;
+    const dead = [];
+    const out = ta.value.replace(/<\s*(Picture|Audio|Video)\s*(\d+)\s*>/gi, (whole, kind, n) => {
+      if (real.has((kind + ' ' + n).toLowerCase())) return whole;
+      const tag = '<' + kind.charAt(0).toUpperCase() + kind.slice(1).toLowerCase() + ' ' + n + '>';
+      if (dead.indexOf(tag) < 0) dead.push(tag);
+      return '';
+    });
+    if (!dead.length) return;
+    ta.value = tidy(out);
+    try { ta.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) { }
+    gone.push({ n: i + 1, tags: dead });
+  });
+  if (gone.length && root._save) root._save();
+  return gone;
+}
+
 /* What a scene really sends: the files whose tags stand in its text, in the order of those tags, never
    more than the three places the model has. A text that names no audio sends the scene's own files, as
    always. The copy handed to the model gets the tags renumbered to the places the files took - the
@@ -941,13 +998,35 @@ export async function sendPrompt(blk, to) {
       }
     };
     deliver();
-    applyRefReport(L2.root, refEntries).catch(() => { });
+    /* Ответ лёгкой модели часто зовёт полки, под которые человек ничего не клал: при одном фоне
+       на весь ролик в сцены приходили <Audio 10>, <Audio 11>. Вырезаем такие теги из текстов,
+       когда файлы уже лежат на своих местах (после отчёта о переносе), и говорим об этом один раз.
+       Окно «Движок не увидит эти ссылки» после этого зовёт только настоящие дыры. */
+    const deadSaid = [];
+    const tidyReturn = () => {
+      stripSceneTags(L2.root).forEach(g => g.tags.forEach(t => {
+        const s = 'сцена ' + g.n + ' - ' + t;
+        if (deadSaid.indexOf(s) < 0) deadSaid.push(s);
+      }));
+    };
+    const pass = final => {
+      deliver();
+      return applyRefReport(L2.root, refEntries, final).then(tidyReturn, () => { });
+    };
+    pass(false);
     /* Карточки раздела перестраиваются не в тот же миг: доставка, сделанная один раз,
        попадала в карточки, которые потом заменялись новыми, и фото сцены исчезало.
        Поэтому она повторяется, когда Киностудия уже на экране. Повтор ничего не
        дублирует: лежащий в сцене файл узнаётся по имени и размеру. */
-    setTimeout(() => { deliver(); applyRefReport(L2.root, refEntries).catch(() => { }); }, 400);
-    setTimeout(() => { deliver(); applyRefReport(L2.root, refEntries, true).catch(() => { }); }, 1400);
+    setTimeout(() => { pass(false); }, 400);
+    setTimeout(() => {
+      pass(true).then(() => {
+        if (!deadSaid.length) return;
+        warn('Сценарист назвал теги, под которые в разделе нет файлов; они убраны из текстов, чтобы движок не встал на пустой ссылке: '
+          + deadSaid.join(', '));
+        warnSoon('Сценарист изменил ленту');
+      });
+    }, 1400);
     // the studio never receives the frames from the chat: a <Video N> in the text would point at nothing,
     // and the numbers would land on the person's photos. What the studio really has is the base frame.
     prompt = prompt.replace(/<\s*Video\s*\d+\s*>/g, '<Frame>');
