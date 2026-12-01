@@ -1533,14 +1533,28 @@ def lipsync_graph(m, prompt, width, height, seconds, seed, audio, ref_images, sc
         "8": {"class_type": "MiniMaxH3ReferenceToVideo", "inputs": {
             "clip": ["4", 0], "vae": ["5", 0], "audio_vae": ["6", 0], "prompt": prompt,
             "width": width, "height": height, "length": frames(seconds), "ref_image_size": ref_size}},
+        # Порядок узлов такой же, как в исходном шаблоне источника
+        # (workflows/MiniMaxH3_NativeAudio_MusicVideo_TEMPLATE.json): там выход замка идёт и в
+        # BasicScheduler, и в BasicGuider. Замок КЛОНИРУЕТ модель и включает флаг
+        # minimax_h3_lock_audio_clean (ComfyUI-H3-NativeAudioLock/nodes.py:67-72), поэтому всё,
+        # что правит модель - attention и все LoRA - стоит ДО замка (нода 3): денуазер получает
+        # копию модели из замка, и иначе LoRA до сэмплера просто не доходят. На этой сборке
+        # ComfyUI флаг никто не читает (comfy/, comfy_extras/, custom_nodes/ проверены), так что
+        # звук фактически держит нулевая маска самого замка (nodes.py:63-65) - порядок при этом
+        # обязан совпадать с источником.
         "9": {"class_type": "MiniMaxH3NativeAudioLock", "inputs": {
-            "model": ["1", 0], "av_latent": ["8", 1], "audio_vae": ["6", 0], "audio": ["7", 0]}},
+            "model": ["3", 0], "av_latent": ["8", 1], "audio_vae": ["6", 0], "audio": ["7", 0]}},
         "10": {"class_type": "BasicScheduler", "inputs": {
             "model": ["9", 0], "scheduler": "beta", "steps": 12, "denoise": 1.0}},
         "11": {"class_type": "SplitSigmas", "inputs": {"sigmas": ["10", 0], "step": 8}},
         "12": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
         "13": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
-        "14": {"class_type": "BasicGuider", "inputs": {"model": ["3", 0], "conditioning": ["8", 0]}},
+        # и гидер, и расписание шагов берут одну и ту же модель - выход замка (нода 9), как в
+        # исходном шаблоне; один проход сэмплера не должен считать шаги по одной модели, а
+        # шагов денуазера - по другой. CLIP и VAE (ноды 4/5/6) замок не трогает: conditioning
+        # и декод остаются со своими загрузчиками, точное аудио уходит в CreateVideo (нода 21)
+        # вторым выходом замка
+        "14": {"class_type": "BasicGuider", "inputs": {"model": ["9", 0], "conditioning": ["8", 0]}},
         # pass 1
         "15": {"class_type": "SamplerCustomAdvanced", "inputs": {
             "noise": ["12", 0], "guider": ["14", 0], "sampler": ["13", 0],
