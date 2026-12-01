@@ -633,6 +633,19 @@
 .cl-wave{width:100%;height:56px;display:block;border-radius:8px;background:var(--surface-2);cursor:crosshair;margin:2px 0 6px}
 .cl-wave[hidden]{display:none}
 .cl-wave-hint{font-size:12px;margin-bottom:6px}
+/* Подсказка про флаги пения и «Сцены по треку» осталась в карточке «Аудио», хотя сами
+   они уехали в «Сценарий»: строка обязана быть читаемой и не спорить с волной. */
+.cl-flagshint{font-size:12px;line-height:1.45;margin:0 0 6px}
+/* Флаги пения в карточке «Сценарий»: второй ряд под кнопками окна. flex-wrap держит
+   их в одну строку, а при узкой панели переносит целиком - ни один флаг не лезет
+   ни на кнопки, ни на подпись под ними. */
+.sr-flags{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;margin-top:8px}
+.sr-flag{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.sr-flag input{flex:none;margin:0}
+/* Нижний флаг без верхнего не живой: не залит, не кликабелен, и в подсказке сказано, почему. */
+.sr-flag.off{opacity:.55;cursor:not-allowed}
+.sr-flag.off input{pointer-events:none}
+.sr-flag-cap{margin:4px 0 0;font-size:12px;line-height:1.45}
 /* Имя фонового трека - в шапке карточки «Аудио»: карточка свёрнута, и человек должен
    видеть, какой трек в ней лежит. В раскрытом виде плашка не нужна - строка файла на месте. */
 .mus-fold{display:none;max-width:54%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:700;color:var(--muted);border:1px solid var(--line-2);border-radius:999px;padding:2px 9px;margin-left:auto}
