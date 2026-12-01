@@ -55,14 +55,16 @@ export function previewPanel(el, st, opts) {
       <div class="sum"><small>Кадров</small><b class="s-fr"></b></div>
       <div class="sum"><small>${opts.extraLabel}</small><b class="s-ex"></b></div>
     </div>
+    <div class="runbox">
+      <button class="go"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/></svg>Сгенерировать</button>
+      <button class="stop" disabled><i></i>Остановить генерацию</button>
+    </div>
     <div class="pbox" hidden>
       <div class="pbox-top"><span class="pbox-l"></span><b class="pbox-p">0%</b></div>
       <div class="pbox-bar"><i></i></div>
       <div class="pbox-badges"></div>
       <div class="pbox-chip ok"><span class="pbox-dot"></span><span class="pbox-t"></span></div>
     </div>
-    <button class="go"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/></svg>Сгенерировать</button>
-    <button class="stop" hidden><i></i>Остановить генерацию</button>
     <div class="cloud-line" hidden> Генерация пойдёт в облако <b>RunningHub</b> (переключить — в разделе «Настройки»)</div>
     <div class="status"></div>`;
   const frame = $('.frame', el), go = $('.go', el), stopB = $('.stop', el), status = $('.status', el);
@@ -71,6 +73,10 @@ export function previewPanel(el, st, opts) {
   const expand = $('.expand', el);   // the clip finished: open it in the big viewer, as from the library
   expand.onclick = () => { if (result.dataset.dragid) openViewer(result.dataset.dragid, el._done ? normItem(el._done) : null); };
   const rmBtn = $('.rm', el);        // ...and the same clip can be thrown away right here
+  /* Готовое видео крутится по кругу или останавливается - решает раздел: у студий сцен
+     для этого стоит флаг «Зациклить видео» рядом с кнопками очистки. */
+  el._setLoop = on => { result.loop = !!on; };
+  result.loop = opts.vidLoop ? !!opts.vidLoop() : true;
   rmBtn.onclick = () => {
     const id = result.dataset.dragid; if (!id) return;
     confirmBox('Удалить этот ролик?', 'Файл переместится в корзину Windows, оттуда его можно вернуть. Клипы и изображения, из которых он сделан, останутся в Библиотеке.', 'Удалить', async () => {
@@ -205,7 +211,7 @@ export function previewPanel(el, st, opts) {
     run = { real: true, id: res.prompt_id, t0: performance.now(), lastEv: performance.now(), stage: 'queued' };
     const tgt = opts.target();
     if (tgt) { liveImg.src = tgt.src; liveImg.classList.add('dim'); liveImg.hidden = false; }
-    go.hidden = false; setGo(true); stopB.hidden = false; hud.hidden = false; wait.hidden = false; $('.res', frame).hidden = true;
+    go.hidden = false; setGo(true); stopB.disabled = false; hud.hidden = false; wait.hidden = false; $('.res', frame).hidden = true;
     $('.hud-t', el).textContent = 'Предпросмотр';
     showStage();
     run.tick = setInterval(showStage, 1000);
@@ -279,7 +285,7 @@ export function previewPanel(el, st, opts) {
   }
   function realFinish(kind, data) {
     clearInterval(run.tick); offPrompt(run.id); previewHandlers.delete(el);
-    go.hidden = false; setGo(false); stopB.hidden = true; bar.style.width = 0; pbox.hidden = true;
+    go.hidden = false; setGo(false); stopB.disabled = true; bar.style.width = 0; pbox.hidden = true;
     const took = fmtTime((performance.now() - run.t0) / 1000);
     run = null;
     if (kind === 'done') {
@@ -321,7 +327,7 @@ export function previewPanel(el, st, opts) {
     live.width = 480; live.height = Math.round(480 * h / w);
     const passes = opts.passes();
     run = { passes, total: passes.reduce((a, b) => a + b, 0), step: 0, last: performance.now(), t0: performance.now(), src: opts.target() || makeScene() };
-    go.hidden = true; stopB.hidden = false; live.hidden = false; hud.hidden = false; $('.res', frame).hidden = true;
+    go.hidden = true; stopB.disabled = false; live.hidden = false; hud.hidden = false; $('.res', frame).hidden = true;
     frame.classList.remove('done'); $('.hud-t', el).textContent = 'Предпросмотр';
     run.timer = setInterval(() => { run.step++; run.last = performance.now(); if (run.step >= run.total) finish(true); }, STEP_MS);
     const draw = now => {
@@ -346,7 +352,7 @@ export function previewPanel(el, st, opts) {
 
   function finish(ok) {
     clearInterval(run.timer); cancelAnimationFrame(run.raf);
-    go.hidden = false; stopB.hidden = true; bar.style.width = 0;
+    go.hidden = false; stopB.disabled = true; bar.style.width = 0;
     if (ok) {
       renderLive(live.getContext('2d'), live.width, live.height, run.src, 1, performance.now());
       frame.classList.add('done'); $('.hud-t', el).textContent = 'Готово'; $('.hud-s', el).textContent = '';

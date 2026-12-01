@@ -1500,7 +1500,7 @@ export function makeRefMode(cfg) {
     const known = w && txt.toLowerCase().indexOf(w.slice(0, 24).toLowerCase()) >= 0;
     /* В поющем режиме слова в текст не кладём: у сцены и так держится вокал её участка,
        а строка «вот её слова» рядом с текстом снова превращает пение в чтение. */
-    const quote = w && !(root._scSing && root._scSing());
+    const quote = w && !(cfg.clipScenes && root._scRead && root._scRead());
     return txt + ' ' + line + (tagOn(c, 'sing') && quote && !known
       ? ' The exact words she sings: "' + w + '". Her lips match these words.' : '');
   };
@@ -1631,10 +1631,14 @@ export function makeRefMode(cfg) {
         const rg = $('.sc-redogo', c); if (rg) rg.hidden = !(done && parts && i < $$('.sc', root).length - 1);
       });
       const r = $('.lm-reset', root); if (r) r.hidden = !parts || !ready;
-      const ch = $('.lm-chain', root); if (ch) { ch.hidden = !parts; ch.textContent = 'Сделать все сцены'; }
+      const ch = $('.lm-chain', root); if (ch) { ch.textContent = 'Сделать все сцены'; }   // видимость блока кнопок правит root._memo - одним местом
       root._memo?.();   // the quality and the counting mode are said once, above the run buttons
       $('.rm-preview', root)._syncLabel?.();   // and the button shows the scene you are on
-      const lf = $('.lm-final', root); if (lf) lf.hidden = !(parts && root._q === 'draft' && ready >= $$('.sc', root).length);
+      const lf = $('.lm-final', root);
+      if (lf) {   // кнопка живёт в блоке запуска: её слот сохраняется, чтобы панель не ездила
+        const show = parts && root._q === 'draft' && ready >= $$('.sc', root).length;
+        lf.style.visibility = show ? '' : 'hidden'; lf.disabled = !show;
+      }
       root._renderTL?.();
       onScenes();
       if (root._save && !root._restoring) root._save();
@@ -1668,17 +1672,25 @@ export function makeRefMode(cfg) {
       if (any) toast('Размер изменён. Готовые сцены остались на ленте как «старая версия»: сделайте их заново в новом размере.');
     };
     root._chainPart = null;   // scene number started by "make all scenes in a row": only its result starts the next one
+    root._chainAll = null;    // «Сделать все сцены»: идти по индексам 0..N, не пропуская готовые
+    const made = c => !!(c && (sigOk(c) || (c._dn && (c._dn.draft || c._dn.final))));   // у сцены уже есть клип
     const chainNext = () => {
-      const all = $$('.sc', root), k = readyUpTo();
-      if (root._chainEnd != null && k > root._chainEnd) { root._chainPart = null; root._chainEnd = null; return; }
-      if (k >= all.length) { root._chainPart = null; toast('Все сцены готовы. Клипы лежат в Библиотеке: склейте их в «Монтаже». Память всё ещё держит ComfyUI - «Освободить память» в карточке сцен.'); return; }
-      if (!all[k].querySelector('textarea').value.trim()) { root._chainPart = null; toast(`Сцена ${k + 1} пустая: опишите её, и нажмите «Сделать все сцены подряд» снова.`); return; }
+      const all = $$('.sc', root);
+      /* Кнопка «Сделать все сцены» не имеет права пропускать готовые сцены: она обещает
+         переделать ВСЕ. Поэтому для неё следующий шаг - номер только что готовой сцены плюс
+         один, а не «первая неготовая» (readyUpTo на ленте, где всё готово, сразу выдаёт конец,
+         и кнопка ограничивалась одной сценой). Одиночный пуск сцены идёт по-прежнему. */
+      const k = root._chainAll ? (root._chainPart == null ? 0 : root._chainPart + 1) : readyUpTo();
+      if (root._chainEnd != null && k > root._chainEnd) { root._chainPart = null; root._chainEnd = null; root._chainAll = null; return; }
+      if (k >= all.length) { root._chainPart = null; root._chainEnd = null; root._chainAll = null; toast('Все сцены готовы. Клипы лежат в Библиотеке: склейте их в «Монтаже». Память всё ещё держит ComfyUI - «Освободить память» в карточке сцен.'); return; }
+      if (!all[k].querySelector('textarea').value.trim()) { root._chainPart = null; root._chainAll = null; toast(`Сцена ${k + 1} пустая: опишите её, и нажмите «Сделать все сцены подряд» снова.`); return; }
+      if (root._chainAll && made(all[k])) all[k]._var = (all[k]._var || 0) + 1;   // новый вариант, а не молча затёртый прежний клип
       root._chainPart = k; root._target = k; $('.go', $('.rm-preview', root)).click();
     };
     root._chainFail = msg => {   // стоп цепочки с внятной причиной вместо тишины
       if (root._chainPart == null) return;
       const num = root._chainPart + 1;
-      root._chainPart = null; root._chainEnd = null;
+      root._chainPart = null; root._chainEnd = null; root._chainAll = null;
       const txt = `Сцена ${num} из ${$$('.sc', root).length} не получилась: ${msg}`;
       warn(txt + ' - цепочка остановлена: почините и нажмите «Сделать все сцены» - продолжится с этой сцены'); warnSoon('Внимание', 900);
     };
@@ -1689,20 +1701,16 @@ export function makeRefMode(cfg) {
       if (root._chainPart != null && QUEUE.some(j => j.mode === cfg.mode && (j.state === 'queued' || j.state === 'running'))) {
         toast('Сцены уже делаются подряд: жду сцену ' + (root._chainPart + 1)); return;
       }
-      root._chainEnd = null;
-      if (readyUpTo() >= $$('.sc', root).length) {
-        /* Всё готово - и всё равно молчать кнопка не вправе: человек мог править
-           промпт или фото так, что подпись не изменилась, или просто захотеть
-           другую версию. Переделываем выбранную сцену, а следом за ней сами
-           встанут те, что продолжают её клип. */
-        const all = $$('.sc', root);
-        const k = root._sel != null && root._sel < all.length ? root._sel : 0;
-        all[k]._var = (all[k]._var || 0) + 1; root._chainEnd = null; root._chainPart = k; root._target = k;
-        $('.go', $('.rm-preview', root)).click();
-        toast('Сцены были готовы - переделываем сцену ' + (k + 1) + '; следом за ней пересчитаются те, что продолжают её клип.');
-        return;
-      }
-      chainNext();
+      const all = $$('.sc', root);
+      if (!all.length) { toast('Сцен нет: сначала напишите сценарий или добавьте сцену'); return; }
+      if (!all[0].querySelector('textarea').value.trim()) { toast('Сцена 1 пустая: опишите её, и нажмите «Сделать все сцены» снова.'); return; }
+      /* Кнопка называется «Сделать ВСЕ сцены» - она ведёт ленту с первой до последней,
+         даже если все сцены уже готовы. Прежнее «переделать выбранную» оставляло человеку
+         ощущение, что кнопка запустила «только третью». */
+      root._chainEnd = null; root._chainAll = true; root._chainPart = null;
+      if (made(all[0])) all[0]._var = (all[0]._var || 0) + 1;
+      root._chainPart = 0; root._target = 0; $('.go', $('.rm-preview', root)).click();
+      toast('Переделываем все сцены заново: с первой до последней (' + all.length + '), даже если клип уже есть.');
     };
     root._next = () => { const n = $$('.sc', root).length; return Math.min(n - 1, root._target != null ? root._target : readyUpTo()); };
     S.len = () => { if (root._mode !== 'parts') return total(); const r = $$('.sc input[type=range]', root)[root._next()]; return r ? +r.value : total(); };
@@ -2037,14 +2045,16 @@ export function makeRefMode(cfg) {
           /* Карточка знает про свой участок трека: по ней подсказка под метками скажет
              правду - слова услышаны, участок без слов или слова разобрать не удалось. */
           c._segWords = g0;
-          if (!(root._scSing && root._scSing()) || !g0.words) {
-            /* Участок без слов - петь в нём нечего: метка «поёт», включённая по умолчанию,
-               там не нужна. Метку, возвращённую с прежней карточки, не трогаем - её выбрал человек. */
-            if (!g0.words && c._tags && c._tags.has('sing') && !(keep[i] || {}).touched) c._tags.delete('sing');
+          if (!g0.words || !(root._scSing && root._scSing())) {
+            /* Участок без слов - петь в нём нечего: сцена становится «проигрышем» (метку
+               «поёт», включённую по умолчанию, снимаем и ставим «проигрыш» - ровно одна из
+               двух горит всегда). Метку, возвращённую с прежней карточки, не трогаем - её
+               выбрал человек. */
+            if (!g0.words && c._tags && c._tags.has('sing') && !(keep[i] || {}).touched) { c._tags.delete('sing'); c._tags.add('inst'); }
             c._paintTags?.(); return;
           }
           c._tags = c._tags || new Set();
-          if (c._tags.has('inst')) { c._paintTags?.(); return; }
+          if (c._tags.has('inst') && !(keep[i] || {}).touched) c._tags.delete('inst');   // слова есть - сцена поёт
           c._tags.add('sing'); c._paintTags?.();
         });
       }
@@ -2394,7 +2404,15 @@ export function makeRefMode(cfg) {
         c._segWords = sw && String(sw.words || '').trim() ? { a: +sw.a || 0, b: +sw.b || 0, lang: sw.lang || '', heard: 'word', words: String(sw.words) } : null;
         c._paintSegWords?.();
       });
-      $$('.sc', root).forEach((c, i) => { c._tags = new Set((p.scenes[i] || {}).tags || []); c._paintTags?.(); });
+      $$('.sc', root).forEach((c, i) => {
+        c._tags = new Set((p.scenes[i] || {}).tags || []);
+        /* В клипе один из двух («поёт», «проигрыш») горит всегда: старый проект мог
+           вернуться с пустым набором меток - тогда выбор догадываем по словам участка. */
+        if (cfg.clipScenes && !c._tags.has('sing') && !c._tags.has('inst')) {
+          c._tags.add(String(((p.scenes[i] || {}).sw || {}).words || '').trim() && !/<\s*d\s*[ >]/i.test(String((p.scenes[i] || {}).prompt || '')) ? 'sing' : 'inst');
+        }
+        c._paintTags?.();
+      });
       root._sel = 0;
       const cards = $$('.sc', root);
       root._restoring = true;   // shelves fill in asynchronously: while they are empty, no check may call a true tag a lie
@@ -2568,7 +2586,7 @@ export function makeRefMode(cfg) {
       c._paintTests = () => { $('.sc-tests', c).innerHTML = c._tests.map((t, j) => `<button class="btn sc-tt" type="button" data-j="${j}" style="padding:3px 9px;font-size:12px">▶ ${esc(t.res || '')}</button>`).join(''); };
       $('.sc-tq', c).value = S.q; $('.sc-tq', c).onchange = e => { e.target._touched = true; };
       $('.sc-tests', c).onclick = e => { const b = e.target.closest('.sc-tt'); const t = b && c._tests[+b.dataset.j]; if (!t) return; root._sel = $$('.sc', root).indexOf(c); const v = $('.tl-vid', root); v.src = t.url; v.hidden = false; $('.tl-empty', root).hidden = true; v.play().catch(() => {}); };
-      $('.sc-tbtn', c).onclick = () => { root._test = { q: $('.sc-tq', c).value }; root._chainPart = null; root._target = $$('.sc', root).indexOf(c); $('.go', $('.rm-preview', root)).click(); };
+      $('.sc-tbtn', c).onclick = () => { root._test = { q: $('.sc-tq', c).value }; root._chainPart = null; root._chainAll = null; root._target = $$('.sc', root).indexOf(c); $('.go', $('.rm-preview', root)).click(); };
       c._files = new Array(9).fill(null);   // nine places of their own, an empty one keeps its number
       c._baseFixed = +base > 0 ? +base : (guessBase(txt) || nextBase());
       c._base = c._baseFixed;   // ряд аудио и счётчик мест читают номер до первой отрисовки
@@ -2833,8 +2851,14 @@ export function makeRefMode(cfg) {
           const id = b.dataset.tag;
           c._tags = c._tags || new Set();
           c._tagsTouched = 1;   // метку трогал человек: сценарист и умолчание её больше не меняют
-          if (c._tags.has(id)) c._tags.delete(id);
-          else {
+          if (c._tags.has(id)) {
+            /* «поёт» и «проигрыш» - один переключатель, и один из двух горит ВСЕГДА: клик по
+               горящему ничего не меняет (погасить нельзя), переход - только кликом по другому.
+               Прежнее «погасил оба» оставляло сцену без решения, и подсказка врала.
+               «танцует» - независимый включатель: он гаснёт сам, как и раньше. */
+            if (id === 'sing' || id === 'inst') return;
+            c._tags.delete(id);
+          } else {
             /* «поёт» и «проигрыш» - один переключатель: выбор одного снимает другое.
                «танцует» - независимый включатель: он живёт рядом с обоими и раньше
                гас вместе с «проигрышем», чего человек не просил. */
@@ -2888,17 +2912,19 @@ export function makeRefMode(cfg) {
             if (document.activeElement !== wta) wta.value = String(g0.words || '');
             const gA = g0.a != null ? g0.a : g0.start || 0, gB = g0.b != null ? g0.b : g0.end || 0;
             wlbl.textContent = 'Слова участка трека ' + mm0(gA) + '–' + mm0(gB) + (g0.lang ? ' (' + g0.lang + ')' : '')
-              + (root._scSing && root._scSing()
-                ? ': их поёт сцена; в текст для модели слова не пишутся - губы берутся из вокала участка'
-                : ': флаг «Читать слова песни» включён - слова уйдут в текст для модели');
+              + (root._scRead && root._scRead()
+                ? (root._scSing && root._scSing()
+                  ? ': флаг «Читать слова песни» включён - слова уйдут в текст для модели репликой, и включён рот под песню (вокал участка держится)'
+                  : ': флаг «Читать слова песни» включён - слова уйдут в текст для модели репликой <d>, герой их произносит (вокал участка не держится)')
+                : ': в текст для модели слова не пишутся - их поёт вокал участка, губы берутся из него');
           };
           c._paintSegWords();
         }
-        /* В клипе трек - голос сцены: новая сцена по умолчанию «поёт». Не получают метку
-           сцена, у которой в тексте уже стоит речевая реплика <d>, и та, где участок трека
-           оказался проигрышем - пения там нет. Снять метку можно самой кнопкой. */
+        /* В клипе трек - голос сцены: новая сцена по умолчанию «поёт». Ровно одна из двух
+           меток («поёт», «проигрыш») включена всегда: сцена с речевой репликой <d> получает
+           «проигрыш» - пения там нет, и раньше она оставалась вообще без метки. */
         if (cfg.clipScenes && !c._tags) {
-          c._tags = new Set(/<\s*d\s*[ >]/i.test(String(txt || '')) ? [] : ['sing']);
+          c._tags = new Set([/<\s*d\s*[ >]/i.test(String(txt || '')) ? 'inst' : 'sing']);
           c._paintTags(); c._paintSegWords?.();
         }
       }
@@ -2974,7 +3000,7 @@ export function makeRefMode(cfg) {
       c.insertAdjacentHTML('beforeend', `<label class="sc-fl" style="display:flex;gap:6px;align-items:center;margin-top:8px;font-size:12.5px" title="Как смена плана в кино: сцена не продолжает прошлую, а строится заново по вашим изображениям. Качество в ней как в первой сцене. Программа делает так сама после трёх продолжений подряд."><input type="checkbox" class="sc-fresh"> Сменить план здесь (кино-склейка)</label><div class="hint sc-auto" hidden style="font-size:12px;margin-top:6px">Программа сама сделает здесь смену плана: цепочка продолжений стала длинной, а так качество не падает.</div><div class="sc-act" style="display:flex;gap:10px;align-items:center;margin-top:8px"><button class="btn mini sc-do" type="button" title="Сделать только эту сцену">Сделать эту сцену</button><button class="btn sc-undo" type="button" hidden title="Вернуть то, что было стёрто или удалено (то же, что Ctrl+Z)">↶ Отменить действие</button><button class="btn mini sc-redogo" type="button" hidden title="Эта сцена считается заново, а потом сами пересчитаются все следующие, уже продолжая новую версию">Переделать и продолжить</button><span class="hint sc-state"></span></div>`);
       $('.sc-fresh', c).checked = !!fresh;
       $('.sc-fresh', c).onchange = () => { c._done = null; recount(); };
-      $('.sc-redogo', c).onclick = () => { const i = $$('.sc', root).indexOf(c); c._var = (c._var || 0) + 1; root._chainEnd = null; root._chainPart = i; root._target = i; $('.go', $('.rm-preview', root)).click(); };
+      $('.sc-redogo', c).onclick = () => { const i = $$('.sc', root).indexOf(c); c._var = (c._var || 0) + 1; root._chainEnd = null; root._chainAll = null; root._chainPart = i; root._target = i; $('.go', $('.rm-preview', root)).click(); };
       $('.sc-do', c).onclick = () => {
         const i = $$('.sc', root).indexOf(c), ready = readyUpTo();
         const active = QUEUE.some(j => j.mode === cfg.mode && (j.state === 'queued' || j.state === 'running'));
@@ -2984,7 +3010,7 @@ export function makeRefMode(cfg) {
           toast(`Сцена ${i + 1} сделается как новый план: сцена ${i} ещё не готова, продолжать нечего.`);
         }
         if (sigOk(c)) c._var = (c._var || 0) + 1;   // «Переделать»: another variant of this scene, not the same clip again
-        if (root._chainPart !== i) root._chainPart = null;   // повторная кнопка той же сцены, которую цепочка и так ждёт, цепочку не убивает
+        if (root._chainPart !== i || root._chainAll) { root._chainPart = null; root._chainAll = null; }   // ручная кнопка сцены снимает режим «все сцены»; повтор той же сцены цепочку не убивает
         root._target = i; $('.go', $('.rm-preview', root)).click(); };
       $('.sc-undo', c).onclick = () => root._doUndo?.();
       $('textarea', c).addEventListener('input', () => { refreshStates(); c._counter?.(); c._paintTags?.(); });   // first the rebuild, then the count and the lock
@@ -2995,7 +3021,7 @@ export function makeRefMode(cfg) {
          правка длины гасит цепочку: продолжение только с кнопки. */
       const onDur = () => {
         if (root._chainPart != null || root._pending) {
-          root._chainPart = null; root._chainEnd = null; root._pending = null;
+          root._chainPart = null; root._chainEnd = null; root._chainAll = null; root._pending = null;
           toast('Цепочка остановлена: вы меняли сцену. Продолжить - кнопкой «Сделать все сцены».');
         }
         recount();
@@ -3084,7 +3110,7 @@ export function makeRefMode(cfg) {
       const c = $$('.sc', root)[root._sel], d = c && (c._dn[root._q] || (c._old || {})[root._q] || c._dn[root._q === 'draft' ? 'final' : 'draft']);
       const pl = $('.tl-player', root), em = $('.tl-empty', root);
       const n = root._sel + 1;
-      if (d && d.url) { if (!vid.src.endsWith(d.url)) vid.src = d.url; vid.hidden = false; em.hidden = true; pl.classList.remove('empty'); }
+      if (d && d.url) { if (!vid.src.endsWith(d.url)) vid.src = d.url; vid.hidden = false; em.hidden = true; pl.classList.remove('empty'); if (root._applyVLoop) root._applyVLoop(); }
       /* Removing the address is not enough: Chromium keeps showing the frame it had already
          buffered, so a cleared project left a clip standing in the player as if nothing happened.
          The element has to be reloaded empty. */
@@ -3433,12 +3459,15 @@ export function makeRefMode(cfg) {
              в них, а лишних сцен не становится. */
           get instruction() {
             const a = Math.min(lim.min, lim.max), b = Math.max(lim.min, lim.max);
-            /* Клип без флага «Читать слова песни» поёт. Если слова песни уедут в реплику <d>,
-               модель заставит героя их ПРОИЗНЕСТИ, и вместо пения выйдет чтение - поэтому в
-               поющем режиме реплик не просим вовсе: губы модель берёт из аудио сцены. */
-            const dialog = root._scSing && root._scSing()
+            /* Клип: слова песни в тексте сцены - это реплика <d>, и модель заставит героя их
+               ПРОИЗНЕСТИ, то есть прочитать. Поэтому слова в текст просим только при включённом
+               флаге «Читать слова песни»; при выключенном Сценарист пишет по смыслу слов, а
+               пение даёт вокал участка (флаг «Персонаж поёт написанные слова»). */
+            const read = !(root._scRead && !root._scRead());
+            const dialog = !read
               ? '. Персонаж сцены поёт в камеру (sings to the camera, clear lip-sync): сами слова песни в текст НЕ переноси и реплики <d> не пиши - слова и движение губ модель берёт из аудио этого участка трека'
-              : ', а реплики - строкой <d>[Язык] текст</d> дословно';
+              : ', а реплики - строкой <d>[Язык] текст</d> дословно'
+              + (read && root._scSing && root._scSing() ? ' (включён и рот под песню: вокал участка модель держит, поэтому реплика - одна короткая произносимая фраза)' : '');
             return 'Сценарий ролика из раздела «' + cfg.title + '». Разложи его на сцены так, чтобы из них можно было собрать ролик: от '
               + a + ' до ' + b + ' секунд на сцену'
               + root._scWords()
@@ -3484,7 +3513,7 @@ export function makeRefMode(cfg) {
               : 'без слов - проигрыш: пения и речи в этом участке нет, слов не выдумывай'));
         return ', режь трек ровно на ' + segs.length + ' сцен по этим участкам и верни ровно ' + segs.length + ' сцен: '
           + lines.join('; ')
-          + (root._scSing && root._scSing()
+          + (!(root._scRead && root._scRead())
             /* Слова названы Сценаристу только ради смысла и настроения: перенесённые в текст
                сцены, они становятся репликой, и герой их читает вместо того, чтобы петь. */
             ? '. Пиши каждую сцену по смыслу и настроению слов её участка, НО сами слова в текст не переноси: персонаж поёт под трек, а слова и движение губ модель берёт из аудио этого участка. Длительность сцены - ровно длительность участка;'
@@ -3592,6 +3621,18 @@ export function makeRefMode(cfg) {
       /* Поёт ли клип, а не читает слова: ниже это право решает флаг в разделе клипа,
          остальным студиям режим не нужен - там сцена всегда идёт как описана. */
       root._scSing = () => false;
+      root._scRead = () => true;   // остальным студиям слова пишет Сценарист прямо в текст сцены
+      if (!cfg.clipScenes) {
+        /* Та же галка в Киностудии и «Экшн фильме» делает не «пение», а держание ГОЛОСА:
+           файл там - речь, и модель ведёт рот по вашему аудио, а музыка играет фоном.
+           Название и подсказка говорят то, что действительно происходит в этом разделе. */
+        const vb = $('.lm-vocals', root), vlab = vb && vb.closest('label');
+        if (vlab) {
+          const node = [...vlab.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+          if (node) node.textContent = ' Рот открывается под ваш файл (голос из файла держится)';
+          vlab.title = 'Включено: модель держит голос из вашего аудиофайла - рот персонажа открывается под вашу речь или песню, а музыка из файла играет в ролике фоном тише. Выключено: звук создаёт сама модель, ваш файл играет только фоном тише.';
+        }
+      }
       if (cfg.clipScenes) {
         /* Отдельной карточки «Клип» больше нет: кнопка «Сцены по треку» относится
            к фону и встаёт в блоке Audio 1 карточки «Аудио» под строкой «Начать с»,
@@ -3611,35 +3652,43 @@ export function makeRefMode(cfg) {
         const rdBox = document.createElement('input');
         rdBox.type = 'checkbox';
         try { rdBox.checked = localStorage.getItem('h3-clip-read-' + cfg.mode) === '1'; } catch (e) { }
-        rdBox.title = 'Выключен (норма): клип поёт - слова участка трека в текст сцены не пишутся, губы берутся из вокала этого участка, а минус играет фоном. Включён: Сценарист пишет сцену по словам участка, и герой их читает.';
+        rdBox.title = 'Расшифровать слова песни: распознанный текст участка треки кладутся в текст сцены репликой <d>, и герой их произносит. Выключен - слова в текст не пишутся.';
         const rdLbl = document.createElement('label');
         rdLbl.style.cssText = 'display:flex;gap:6px;align-items:center;font-size:12.5px;cursor:pointer';
         rdLbl.append(rdBox, document.createTextNode('Читать слова песни'));
         const rdHint = document.createElement('div');
         rdHint.className = 'hint';
         rdHint.style.cssText = 'margin:4px 0 0;font-size:12px';
-        /* Путь «поём» держится на галке «модель слушает только голос»: она просит ядро отделить
-           голос и прижать его звуковой латент. Пока флаг выключен, галка человеку не нужна -
-           режим включает её сам, иначе человек видит снятую галку и получает речь вместо пения.
-           Без модели MelBand отделения нет: тогда держится ВЕСЬ трек - ровно то, что делает
-           раздел «Клип», когда ему дают песню как есть, - и об этом говорится прямо, а не молча. */
-        let vocOK = null, vocWas = null;
-        root._scSing = () => !rdBox.checked && !!(root._filmFiles && root._filmFiles()[0]);
+        /* Два независимых флага, каждый отвечает за своё и ничего не подменяет:
+           «Читать слова песни» - про ТЕКСТ (слова участка уходят в промпт репликой <d>),
+           «Персонаж поёт написанные слова» (галка в карточке «Звук») - про РОТ (модель держит
+           вокал своего участка, и губы идут за песней). Раньше выключение первого молча
+           включало и запирало вторую галку, и человек не понимал, что реально уехало в модель.
+           Подсказка ниже говорит ровно то, что произойдёт при этом сочетании. */
+        let vocOK = null;
+        const vocOf = () => $('.lm-vocals', root);
+        root._scRead = () => !!rdBox.checked;
+        root._scSing = () => { const v = vocOf(); return !!(v && v.checked) && !!(root._filmFiles && root._filmFiles()[0]); };
         const singSync = () => {
-          const sing = root._scSing(), voc = $('.lm-vocals', root), hold = sing && vocOK !== false;
+          const read = root._scRead(), voc = vocOf(), sing = root._scSing();
           if (voc) {
-            if (hold) { if (vocWas === null) vocWas = voc.checked; voc.checked = true; voc.disabled = true; }
-            else { voc.disabled = false; if (vocWas !== null) { voc.checked = vocWas; vocWas = null; } }
+            voc.disabled = false;   // галка живая всегда: другой флаг её не переставляет и не запирает
             const lab = voc.closest('label');
-            if (lab) lab.title = hold
-              ? 'Включено режимом клипа (флаг «Читать слова песни» выключен): сцена держит голос своего участка трека, поэтому губы идут за словами песни'
-              : 'Модель держит ваш голос: губы точные, голос в ролике ваш. Музыка из файла играет в ролике фоном тише';
+            if (lab) lab.title = !voc.checked
+              ? 'Выключено: вокал трека не держится, рот ведёт модель (по речи, если в сцене есть реплика). Музыка трека играет в ролике фоном тише'
+              : (vocOK === false
+                ? 'Включено: модель держит ВЕСЬ звук своего участка трека - губы идут за песней, отдельного минуса нет (модели отделения голоса нет: «Настройки», роль «Отделение голоса»)'
+                : 'Включено: модель держит вокал своего участка трека - рот открывается под песню, минус играет фоном тише');
           }
-          rdHint.textContent = !sing
-            ? 'Флаг включён: Сценарист пишет сцену по словам участка, и в ролике герой их произносит (читает), а не поёт.'
-            : (vocOK === false
-              ? 'Клип поёт: слова в текст сцен не пишутся, а модель держит ВЕСЬ трек целиком (модели отделения голоса нет - «Настройки», роль «Отделение голоса») - губы идут за звуком трека, как в разделе «Клип», отдельного минуса нет.'
-              : 'Клип поёт: слова участка трека в текст сцены не пишутся - модель держит вокал своего участка, губы идут за словами песни, а минус играет фоном. Флаг «Читать слова песни» вернёт прежнее: герой произносит то, что написал Сценарист.');
+          rdHint.textContent = read && sing
+            ? 'Слова участка уходят в промпт репликой <d> (герой их читает) И держится вокал участка (рот под песню): в ролике возможны и прочитанная строка, и голос трека - оставьте один флаг, если хотите что-то одно.'
+            : read
+              ? 'Слова участка уходят в промпт репликой <d>: герой их произносит. Вокал трека не держится, рот модель ведёт по речи; музыка трека - фоном тише.'
+              : (!sing
+                ? 'Слова в текст сцен НЕ пишутся (флаг «Читать слова песни» выключен), и вокал участка не держится (снята галка «Персонаж поёт написанные слова»): в модель не идёт ни текст песни, ни голос трека - звук и рот ролик сочинит сам, трек останется фоном тише.'
+                : (vocOK === false
+                  ? 'Вокал не держится отдельно: модель держит ВЕСЬ трек целиком (модели отделения голоса нет - «Настройки», роль «Отделение голоса»), рот идёт за звуком трека, как в разделе «Клип».'
+                    : 'Слова в текст сцен не пишутся: модель держит вокал своего участка, губы идут за словами песни, а минус играет фоном. «Читать слова песни» вернёт чтение: герой произносит то, что написал Сценарист.'));
           try { root._setSndState && root._setSndState(root._snd); } catch (e) { }
           /* Под полем слов сцены написано, куда они пойдут, - значит перевесить надо сразу
              после переключения флага, а не только когда карточку перерисуют. */
@@ -3650,6 +3699,25 @@ export function makeRefMode(cfg) {
           singSync();
           try { if (root._save && !root._restoring) root._save(); } catch (e) { }
         };
+        /* Галка «Персонаж поёт написанные слова» в клипе помнится по разделу и по умолчанию
+           включена: клип поётся, и привычное поведение менять нельзя. */
+        const vocDefault = () => {
+          const v = vocOf(); if (!v) return;
+          let saved = null;
+          try { saved = localStorage.getItem('h3-clip-sing-' + cfg.mode); } catch (e) { }
+          v.checked = saved === null ? true : saved === '1';   // клип поётся по умолчанию, как раньше
+        };
+        vocDefault();
+        if (vocOf()) {
+          const v0 = vocOf(), was0 = v0.onchange;
+          v0.onchange = e => {
+            try { localStorage.setItem('h3-clip-sing-' + cfg.mode, v0.checked ? '1' : '0'); } catch (e2) { }
+            if (typeof was0 === 'function') was0.call(v0, e);
+            singSync();
+            try { if (root._save && !root._restoring) root._save(); } catch (e2) { }
+          };
+        }
+        root._vocDefault = vocDefault;
         let vocErr = false;
         const vocAsk = async force => {   // есть ли в этом ComfyUI отделение голоса, знает только сервер
           try {
@@ -3934,10 +4002,12 @@ export function makeRefMode(cfg) {
           if (srWin.sc && !srWin.sc.value.trim()) {
             const nm = (trackFile() || {}).name || 'трек', mm = fmt(tOff) + '-' + fmt(tOff + span);
             srWin.sc.value = 'Клип по треку «' + nm + '» (' + mm + '). Сцен ' + segs.length + ', каждая - свой участок трека; его слова перечислены в просьбе ниже. '
-              + (root._scSing()
+              + (!(root._scRead && root._scRead())
                 ? 'Пиши сцену по смыслу и настроению этих слов и в ритм музыки, но сами слова в текст не переноси: герой поёт их под трек, а движение губ модель берёт из аудио участка; где слов нет - только движение под музыку, без пения и речи. '
                 : 'Пиши сцену по смыслу и настроению именно этих слов и в ритм музыки; где слов нет - только движение под музыку, без пения и речи. ')
-              + 'Героя и место бери из карточки «Изображения героя и места», если там что-то лежит; слов из чужих песен не выдумывай.';
+              + 'Героя и место бери из карточки «Изображения героя и места», если там что-то лежит; слов из чужих песен не выдумывай. '
+              + 'Каждую сцену начинай с ролей картинок их реальными тегами (<Picture N>) и зови героя этим тегом по всему тексту: '
+              + 'без тега в тексте фото в модель не попадает как герой, и в сценах рисуются разные люди.';
             try { srWin.sc.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) { }
             toast('Описания не было: в «Сценарии» лежит основа от трека - её можно поправить, а Сценарист уже пишет.');
           }
@@ -4273,14 +4343,20 @@ export function makeRefMode(cfg) {
        /* У клипа своего видео нет: ряд «Новые сцены / Продолжить видео» гасит общий выключатель
           cfg.baseVideo (он же вешает .no-base на строку), а здесь добираем то, что осталось. */
        if (cfg.clipScenes) { const bh = $('.lm-base-hint', root), srcN2 = $('.lm-src', root); if (bh) bh.hidden = true; if (srcN2) srcN2.hidden = true; }
-      // the right bar is the run panel: first a reminder of what is running, then the ways to run it
+      /* Правая панель - постоянная, порядок не ездит: сверху кнопки запуска («Сделать все
+         сцены» там, где сцены, и «Сгенерировать» везде), сразу под ними «Остановить
+         генерацию» - она стоит всегда, а не появляется, и просто не активна, когда
+         останавливать нечего. Ниже - строка выбранного режима, остальные кнопки и уже под
+         ними состояния (прогресс, «Прошло…», «Всё идёт…»). Скрытая «Сделать все сцены» не
+         схлопывает блок, а остаётся на своём месте пустым слотом: иначе при смене режима
+         всё под кнопками прыгает. */
       const bar = $('.rm-preview', root);
       if (bar) {
         const memo = document.createElement('div');
         memo.className = 'hint lm-memo';
         memo.style.cssText = 'margin:14px 0 8px;font-size:13px;text-align:center;font-weight:700';
         const plate = document.createElement('div');
-        plate.style.cssText = 'display:flex;flex-direction:column;gap:8px;margin-top:12px';
+        plate.className = 'lm-plate';
         const chainB = $('.lm-chain', root), joinB = $('.tl-join', root), watchB = $('.tl-all', root);
         if (watchB) {
           watchB.textContent = 'Отправить в монтаж';
@@ -4295,18 +4371,22 @@ export function makeRefMode(cfg) {
         // the combined "make all scenes AND send to Montage" button is gone: it only sent what was
         // already made, so it answered "there are no finished scenes" and duplicated two honest buttons
         if (joinB) joinB.hidden = true;
-        // one column, one measure: the scene you picked, then all scenes, then the hand-off
-        const goB = $('.go', bar);
-        const plates = [chainB, watchB].filter(Boolean);
-        const same = 'width:100%;margin:0;padding:12px 14px;font-size:14px;font-weight:700;border-radius:12px';
-        [goB, chainB, watchB].filter(Boolean).forEach(b => { if (!b.classList.contains('pri')) b.classList.add('btn', 'pri'); b.style.cssText = same; plate.append(b); });
-        root._plates = plates;
+        const runbox = $('.runbox', bar), goB = $('.go', bar), stopB = $('.stop', bar), finB = $('.lm-final', root);
+        [chainB, finB, goB, watchB].forEach(b => { if (b && !b.classList.contains('pri')) b.classList.add('btn', 'pri'); });
+        const place = (host, list) => { if (host) list.filter(Boolean).forEach(b => host.appendChild(b)); };
+        const slot = (b, on) => { if (!b) return; b.style.visibility = on ? '' : 'hidden'; b.disabled = !on; };
         root._memo = () => {
+          const parts = root._mode !== 'all';
           const q = root._q === 'draft' ? 'Черновик' : 'Хорошее качество';
-          memo.textContent = root._mode === 'parts' ? `${q} · по частям` : `${q} · весь ролик одним файлом`;
-          (root._plates || []).forEach(b => { b.hidden = root._mode !== 'parts'; });   // the whole-film mode keeps only the run button
+          memo.textContent = parts ? `${q} · по частям` : `${q} · весь ролик одним файлом`;
+          /* верхний слот - одна главная кнопка: «Сделать все сцены» в «по частях»,
+             «Сгенерировать видеоролик» в «весь ролик»; под ней постоянная «Остановить» */
+          place(runbox, [parts ? chainB : goB, stopB]);
+          place(plate, [finB, parts ? goB : chainB, watchB]);
+          slot(chainB, parts);   // в «весь ролик» она не нужна, но её слот держит высоту блока
+          slot(goB, true);
         };
-        bar.append(memo); bar.append(plate);   // the reminder stands right above the run buttons
+        runbox.after(memo, plate);   // строка режима - сразу под блоком запуска, остальные кнопки - под ней
         root._memo();
       }
       // the order of the section, the same as everywhere else: media, text, settings
@@ -4419,8 +4499,30 @@ export function makeRefMode(cfg) {
          интерфейсе - только путаница. */
       { const donorRow = $('.rm-tokens', root) ? $('.rm-tokens', root).closest('.ta-foot') : null;
         if (donorRow) donorRow.hidden = true; }
+      /* Готовое видео сцены и ленты: крутить его по кругу или остановиться на последнем кадре.
+         Флаг стоит в том же ряду, что кнопки очистки, справа от них, и помнится по разделу,
+         как соседние флаги. По умолчанию - цикл, чтобы привычное поведение не менялось. */
+      const vloopRow = document.createElement('label');
+      vloopRow.className = 'lm-vloop';
+      vloopRow.style.cssText = 'display:inline-flex;gap:6px;align-items:center;margin:0 0 10px;font-size:12.5px;cursor:pointer';
+      vloopRow.title = 'Выключено: готовое видео сцены проигрывается один раз и останавливается. Включено - идёт по кругу, как раньше';
+      const vloopIn = document.createElement('input');
+      vloopIn.type = 'checkbox';
+      try { vloopIn.checked = localStorage.getItem('h3-vidloop-' + cfg.mode) !== '0'; } catch (e) { vloopIn.checked = true; }
+      root._vloop = () => !!vloopIn.checked;
+      root._applyVLoop = () => {
+        const on = !!vloopIn.checked, v = $('.tl-vid', root);
+        if (v) v.loop = on;
+        const pv = $('.rm-preview', root); if (pv && pv._setLoop) pv._setLoop(on);
+      };
+      vloopIn.onchange = () => {
+        try { localStorage.setItem('h3-vidloop-' + cfg.mode, vloopIn.checked ? '1' : '0'); } catch (e) { }
+        root._applyVLoop();
+      };
+      vloopRow.append(vloopIn, document.createTextNode('Зациклить видео'));
       const tlRow = ($('.tl', root) || {}).nextElementSibling || $('.tl', root);
-      if (tlRow) { tlRow.insertAdjacentElement('afterend', clrSc); clrSc.insertAdjacentElement('beforebegin', clrOne); } else fin.after(clrSc);   // right under the scene chips: first this scene, then all
+      if (tlRow) { tlRow.insertAdjacentElement('afterend', clrSc); clrSc.insertAdjacentElement('beforebegin', clrOne); clrSc.insertAdjacentElement('afterend', vloopRow); } else fin.after(clrSc, vloopRow);   // right under the scene chips: first this scene, then all
+      queueMicrotask(() => root._applyVLoop());
       $('#lmAdd', root).hidden = true;   // the plus on the ribbon is the way to add a scene
       // the base choice and its file button were placed in the settings card above
     }));
@@ -4452,7 +4554,7 @@ export function makeRefMode(cfg) {
       try { if (root._faudRow) [0, 1, 2].forEach(j => root._faudRow.set(j, null)); } catch (e) { }
       try { setSnd('none'); } catch (e) { }
       const st0 = $('.lm-start', root); if (st0) st0.value = '0';
-      const voc = $('.lm-vocals', root); if (voc) voc.checked = false;
+      const voc = $('.lm-vocals', root); if (voc) { try { if (root._vocDefault) root._vocDefault(); else voc.checked = false; } catch (e) { voc.checked = false; } }
       const bd = $('.lm-beddb', root); if (bd) { bd.value = '-10'; const bv = $('.lm-beddbv', root); if (bv) bv.textContent = '-10'; }
       const bn = $('.lm-bednorm', root); if (bn) bn.checked = false;
       root._loop = true; const lp = $('.lm-loop', root); if (lp) lp.checked = true;
@@ -4472,7 +4574,7 @@ export function makeRefMode(cfg) {
         <div class="mus-slot"></div>
         <div class="note warn lm-warn" hidden style="margin:8px 0"><span></span></div>
         <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:8px"><label>Начать с <input class="lm-start" inputmode="numeric" value="0" style="width:60px"> секунды</label></div>
-        <label style="display:flex;gap:6px;align-items:center;margin-top:10px" title="Модель держит ваш голос: губы точные, голос в ролике ваш. Музыка из файла играет в ролике фоном тише"><input type="checkbox" class="lm-vocals"> Музыку в ролике оставить, но модель слушает только голос (точнее губы)</label>
+        <label style="display:flex;gap:6px;align-items:center;margin-top:10px" title="Включено: модель держит вокал вашего файла - рот персонажа открывается под песню, голос в ролике ваш, а музыка из файла играет фоном тише. Выключено: вокал не держится, рот ведёт модель, музыка - фоном тише"><input type="checkbox" class="lm-vocals"> Персонаж поёт написанные слова (рот открывается под песню)</label>
         <div class="lm-bed" style="margin-top:10px">
           <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
             <label style="display:flex;gap:8px;align-items:center" title="Насколько слышна ваша музыка под звуком ролика: 0 - играть своей громкостью, -10 - примерно втрое тише, -30 - почти не слышно"><span>Уровень музыки</span><input type="range" class="lm-beddb" min="-30" max="6" step="1" value="-10" style="width:150px"><b class="lm-beddbv">-10</b> дБ</label>
@@ -4543,8 +4645,8 @@ export function makeRefMode(cfg) {
     const HINT = {
       none: () => 'Аудио нет: модель сочинит звук сама по описаниям сцен - что говорят герои и какая музыка за кадром, пишите в тексте сцен. На стыках придуманный звук продолжается, чтобы не было щелчка.',
       own: voc => 'Аудио есть: каждая сцена получает свой кусок по порядку (он подписан в карточке сцены). '
-        + (voc ? 'Модель слушает только ваш голос и держит его как есть: губы точные, голос в ролике ваш, а музыка из файла играет фоном тише.'
-               : 'Модель сочиняет звук сама, а ваша музыка играет в ролике фоном тише, чтобы речь была слышна.')
+        + (voc ? 'Флаг «Персонаж поёт написанные слова» включён: модель держит вокал вашего файла, рот открывается под песню, голос в ролике ваш, а музыка играет фоном тише.'
+               : 'Флаг «Персонаж поёт написанные слова» выключен: модель сочиняет звук сама, а ваша музыка играет в ролике фоном тише, чтобы речь была слышна.')
         + ' Тег <Audio 1> в тексте сцены говорит модели, что это фоновый звук именно этой сцены.'
         + ' Уровень музыки задаётся ползунком, а «Выровнять громкость трека» приводит файл к общей громкости; если трек короче фильма, музыка кончится там, где кончился файл, а звук ролика продолжится.'
     };
@@ -4650,6 +4752,7 @@ export function makeRefMode(cfg) {
   })();
 
   const prev = previewPanel($('.rm-preview', root), S, {
+    vidLoop: cfg.scenes ? () => !!(root._vloop && root._vloop()) : null,   // «Зациклить видео» рядом с кнопками очистки
     singleScene: () => cfg.scenes && root._mode === 'parts' && root._chainPart == null,
     chainLive: () => cfg.scenes && root._chainPart != null,   // цепочка идёт: окно про предупреждения не ставит сборку на каждую сцену
     goLabel: () => !cfg.scenes ? 'Сгенерировать' : root._mode === 'parts'
@@ -4771,26 +4874,71 @@ export function makeRefMode(cfg) {
           const sPlans = sCards.map((c, i) => sceneAudioPlan(c, root._fauds || [], 10 * (i + 1),
             sCards.map((cc, j) => ({ base: 10 * (j + 1), files: cc._files || [], auds: cc._auds || [], n: j + 1 })).filter((p, j) => j !== i),
             Math.max(0, 9 - commonFilled)));
+          /* Фото, которое ТЕКСТ сцены не зовёт, движок не применяет как героя: картинка лежит в
+             графе, а промпт о ней молчит, и модель дорисовывает своё лицо - отсюда «фото не
+             принимается, персонажи другие». Сценарист обязан ставить теги сам (правила в
+             app/agent.py), а здесь страховка: если в тексте сцены нет ни одной ссылки на фото,
+             которое реально едет в граф, программа ставит их ПЕРВОЙ ФРАЗОЙ описания - теми
+             номерами мест, которые сервер пересчитает под свой плотный список (общие - 1..9,
+             свои - десяток позиции сцены), и называет только то, что влезает в девять мест. */
+          const picPlan = sCards.map((c, i) => {
+            const pl = sPlans[i]; if (!pl) return null;
+            const bs = 10 * (i + 1);                                   // сервер ждёт декад ПОЗИЦИИ сцены
+            const common = [];
+            $$('.ref:not(.frame):not(.own)', imgsEl).forEach((r, j) => { if (r._file) common.push({ tag: j + 1, name: r._file.name }); });
+            const own = [];
+            (c._files || []).forEach((f, j) => { if (f) own.push({ tag: bs + j, name: f.name }); });
+            Object.keys(pl.borrow || {}).forEach(j => { const f = pl.borrow[j]; if (f) own.push({ tag: bs + (+j), name: f.name }); });
+            // порядок ровно как на сервере этой ветки: общие места, потом свои слоты (кадр продолжения идёт отдельно)
+            const graph = common.concat(own);
+            const fit = graph.slice(0, 9), over = graph.slice(9);
+            const named = ((pl.text || '').match(/<\s*Picture\s*\d+\s*>/gi) || []).map(s => +s.replace(/\D+/g, ''));
+            const usable = fit.filter(p => p.tag > 0);   // кадр номера не имеет: его звать нельзя
+            let addedTags = [];
+            if (usable.length && !named.some(t => usable.some(p => p.tag === t))) {
+              const nums = usable.map(p => '<Picture ' + p.tag + '>');
+              const line = nums.length === 1
+                ? nums[0] + ' is the character reference of this scene (keep this face, hair and clothes exactly).'
+                : nums.slice(0, 3).join(', ') + ' are the reference pictures of this scene: keep the faces, clothes and the place exactly as shown.';
+              pl.text = line + ' ' + String(pl.text || '').trim();
+              pl.rewritten = true;
+              addedTags = usable.map(p => p.tag);
+              warn('Сцена ' + (i + 1) + ': текст не звал ни одного фото - программа поставила ссылки в начало промпта ('
+                + nums.join(', ') + '), иначе движок рисовал бы своих героев');
+            }
+            return { common, own, fit, over, named, addedTags };
+          });
           /* Что реально уезжает в модель по этой сцене - в журнал программы: текст,
              foto сцены и откуда они взялись, общие фото, звук и то, продолжает ли
              сцена чужой клип. Без этой строчки «модель что-то придумала» проверить
              нечем: видно только результат. */
           try {
-            const k0 = +(fd.get('part') || 0), pc = sCards[k0], pl = sPlans[k0];
+            const k0 = +(fd.get('part') || 0), pc = sCards[k0], pl = sPlans[k0], pp = picPlan[k0] || {};
             if (pc && pl) {
               const own = (pc._files || []).filter(Boolean).map(f => f.name);
               const sw0 = String((pc._segWords || {}).words || '').trim();   // слова участка трека, услышанные «Сценами по треку»
               const shm = $$('.ref:not(.frame):not(.own)', $('.rm-imgs', root) || root).filter(r => r._file).length;
+              /* Что реально легло в граф, а не что лежит на полке: узел держит девять картинок,
+                 и всё сверх них движок не видит. Считаем так же, как считает сервер. */
+              const gCom = (pp.fit || []).filter(p => p.tag >= 1 && p.tag < 10).length;
+              const gOwn = (pp.fit || []).filter(p => p.tag >= 10).length;
               noteMsg(`в модель, сцена ${k0 + 1}: ${(pl.text || '').length} симв. · фото сцены: ${own.join(', ') || 'нет'}`
                 + ((pl.borrowed || []).length ? ' · переехавшие: ' + pl.borrowed.map(b => '<Picture ' + b.tag + '> из сцены ' + b.n).join(', ') : '')
                 + ((pl.lostPics || []).length ? ' · ПОТЕРЯНЫ: ' + pl.lostPics.map(t => '<Picture ' + t + '>').join(', ') : '')
+                + ` · в граф фото: общих ${gCom} + своих ${gOwn} = ${gCom + gOwn}`
+                + ((pp.over || []).length ? ' · СВЕРХ 9 МЕСТ (не поедут): ' + pp.over.map(p => p.name).join(', ') : '')
+                + ((pp.addedTags || []).length ? ' · ссылки поставила программа: ' + pp.addedTags.map(t => '<Picture ' + t + '>').join(', ') : ' · ссылки в тексте: ' + ((pp.named || []).length ? pp.named.map(t => '<Picture ' + t + '>').join(', ') : 'НЕТ'))
                 + ` · общих фото ${shm} · звук: ${(pl.files || []).filter(Boolean).map(f => f.name).join(', ') || 'нет'}`
                 + ' · ' + (k0 === 0 && !root._src ? 'первый план, ни от чего не продолжает'
                   : k0 === 0 ? 'продолжает выбранное видео'
                     : ((pc.querySelector('.sc-fresh') || {}).checked ? 'новый план, не продолжает' : 'продолжает клип сцены ' + k0))
                 + ` · ${$('input[type=range]', pc).value} с`
-                + ' · слова участка: ' + (sw0 ? String(sw0).length + ' симв. '
-                  + (root._scSing && root._scSing() ? 'НЕ в промпте (клип поёт, губы из вокала)' : 'уходят в промпт репликой <d>') : 'нет'));
+                + ' · слова участка: ' + (() => {
+                    if (!sw0) return 'нет';
+                    if (root._scRead && root._scRead()) return String(sw0).length + ' симв. уходят в промпт репликой <d>';
+                    return String(sw0).length + ' симв. НЕ в промпте (флаг «Читать слова песни» выключен, рот за вокалом'
+                      + ((root._scSing && root._scSing()) ? ')' : ' - но вокал не держится: галка «Персонаж поёт написанные слова» снята)');
+                  })());
             }
           } catch (e) { }
           /* The song's words only reach the model if they stand in the scene's text: the reference
@@ -4801,7 +4949,8 @@ export function makeRefMode(cfg) {
              слов - это реплика, и по ней модель заставляет героя их ПРОИЗНЕСТИ. Губы там берутся
              из аудио сцены, поэтому слова в тексте только портят пение. */
           try {
-            const sing = !!(root._scSing && root._scSing());
+            /* сюда входим, когда слова в текст НЕ кладём: решение за флагом «Читать слова песни» */
+            const sing = !(root._scRead && root._scRead());
             let silent = 0;
             sCards.forEach((c, i) => {
               const pl = sPlans[i]; if (!pl) return;
@@ -4836,7 +4985,10 @@ export function makeRefMode(cfg) {
                 if (add.length) warn('Сцена ' + (i + 1) + ': в текст для модели добавлены слова её песни (' + add.join(' · ').slice(0, 70) + '…)');
               }
             });
-            if (silent) warn('Клип поёт: слова песен (' + silent + ' сцен) в текст не положены - губы берутся из вокала участка трека; включите «Читать слова песни», если нужно чтение');
+            if (silent) warn('Слова песен (' + silent + ' сцен) в текст не положены - флаг «Читать слова песни» выключен'
+              + ((root._scSing && root._scSing())
+                ? '; рот и голос берутся из вокала участка трека. Нужно чтение - включите «Читать слова песни»'
+                : '; и вокал не держится (снята галка «Персонаж поёт написанные слова»): в модель не ушло ни слов, ни голоса трека - звук ролик сочинит сам'));
           } catch (e) { }
           /* Метку сцены модель читает здесь, а не в sceneList: в модель уходит текст
              плана (с номерами мест и словами песни), а не то, что стоит на карточке. */

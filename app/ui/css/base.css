@@ -884,6 +884,19 @@ body.dropping::after{content:'Отпустите — программа разл
 
 .stop i{width:12px;height:12px;border-radius:3px;background:var(--accent)}
 
+/* Блок кнопок запуска в правой панели студий: сверху главная (переделка всех сцен или
+   «Сгенерировать»), сразу под ней постоянная «Остановить генерацию». Height задан слотам,
+   а не тексту кнопки: не нужная в этом режиме кнопка остаётся пустым слотом (visibility),
+   поэтому высота блока не меняется от выбранного режима и панель ничего не сдвигает. */
+.runbox{display:flex;flex-direction:column;gap:8px;margin:14px 0 8px}
+.runbox>*{min-height:46px}
+.lm-plate{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.lm-plate>*{min-height:46px}
+
+.stop:disabled{opacity:.45;cursor:default}
+
+.stop:disabled:hover{border-color:var(--line-2);background:var(--surface-2)}
+
 
 .frame .live-img,.frame video.result{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 
