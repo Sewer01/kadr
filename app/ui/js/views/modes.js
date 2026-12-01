@@ -1467,12 +1467,15 @@ export function makeRefMode(cfg) {
   // (a long chain of continuations wears the picture out; a new shot is built from the references again, so the quality stays the same)
   const MAX_CHAIN = 3;
   const freshAt = () => { let run = 0; return $$('.sc', root).map((c, i) => { if (!i) { run = 0; return false; } const hand = !!$('.sc-fresh', c)?.checked; if (hand || run >= MAX_CHAIN) { run = 0; return true; } run++; return false; }); };
-  /* Метка сцены: что в ней происходит - поёт, танцует или играет только музыка. Её ставит
+  /* Метка сцены: что в ней происходит - поёт, проигрыш или танец. Её ставит
      человек кнопками под текстом сцены; без метки сцена идёт ровно как описана. Метка
-     хранится в проекте, попадает в текст видеомодели и в лист Сценариста. */
+     хранится в проекте, попадает в текст видеомодели и в лист Сценариста. Порядок кнопок -
+     порядок смысла: «поёт», «проигрыш», «танцует»; «поёт» и «проигрыш» - взаимоисключающий
+     переключатель, «танцует» - независимый включатель. Внутренние ключи (sing, dance, inst)
+     не переименовываем: они лежат в сохранённых проектах. */
   const SC_TAGS = [{ id: 'sing', name: 'поёт', tip: 'Персонаж поёт под голос: губы попадают в слова' },
-    { id: 'dance', name: 'танцует', tip: 'Персонаж танцует под ритм музыки' },
-    { id: 'inst', name: 'инструментал', tip: 'Музыка без голоса: персонаж не поёт и не говорит' }];
+    { id: 'inst', name: 'проигрыш', tip: 'Музыка без голоса: персонаж не поёт и не говорит' },
+    { id: 'dance', name: 'танцует', tip: 'Персонаж танцует под ритм музыки' }];
   /* Что метка дописывает к тексту сцены. Строки английские: видеомодель читает промпт
      по-английски, русскими остаются только подписи кнопок для человека. */
   const SC_TAG_TXT = {
@@ -1934,7 +1937,9 @@ export function makeRefMode(cfg) {
           if (sec) { const r = $('input[type=range]', c); if (r) { r.value = sec; } }
           if (x.fresh !== undefined) { const fb = $('.sc-fresh', c); if (fb) fb.checked = !!x.fresh; }
           if (lost.length) back.push('сцена ' + (i + 1) + ': ' + lost.join(', '));
+          if (cfg.clipScenes && (root._scSegs || [])[i]) c._segWords = root._scSegs[i];
           c._paint?.();
+          c._paintTags?.();   // текст сцены сменился: строка под метками должна соответствовать ему
         });
         renumber(); sceneReconcile(root); recount(); refreshStates(); renderTL(); showClip(); if (root._save) root._save();
         if (back.length) { warn('Возврат из чата дописал потерянные теги: ' + back.join(' · ')); warnSoon('Сценарист изменил ленту'); }
@@ -1988,13 +1993,18 @@ export function makeRefMode(cfg) {
       /* Клип без флага «Читать слова песни»: сцена, у участка которой услышаны слова,
          получает метку «поёт» - она дописывает в текст модели «sings to the camera, clear
          lip-sync», и человек видит метку на карточке, а не только в расчёте. Проигрыш метку
-         не получает, как и сцена, где человек сам поставил «инструментал». */
-      if (cfg.clipScenes && root._scSing && root._scSing() && (root._scSegs || []).length) {
+         не получает, как и сцена, где человек сам поставил «проигрыш». Карточка при этом
+     запоминает свой участок трека - по ней подсказка под метками и говорит, что слышно. */
+      if (cfg.clipScenes && (root._scSegs || []).length) {
         $$('.sc', root).forEach((c, i) => {
           const g0 = root._scSegs[i];
-          if (!g0 || !g0.words) return;
+          if (!g0) return;
+          /* Карточка знает про свой участок трека: по ней подсказка под метками скажет
+             правду - слова услышаны, участок без слов или слова разобрать не удалось. */
+          c._segWords = g0;
+          if (!(root._scSing && root._scSing()) || !g0.words) { c._paintTags?.(); return; }
           c._tags = c._tags || new Set();
-          if (c._tags.has('inst')) return;
+          if (c._tags.has('inst')) { c._paintTags?.(); return; }
           c._tags.add('sing'); c._paintTags?.();
         });
       }
@@ -2758,9 +2768,9 @@ export function makeRefMode(cfg) {
       if (!$('.sc-trimhost', c)) {
         $('.sc-auds', c).insertAdjacentHTML('afterend', '<div class="sc-trimhost" hidden style="margin-top:8px"></div>');
       }
-      /* Метки этой сцены: поёт, танцует или инструментал. Ряд стоит сразу за полками
-         аудио - сначала загружают файлы, потом отмечают, что в сцене происходит.
-         Ничего не нажато - сцена идёт как описана. */
+      /* Метки этой сцены: поёт, проигрыш или танцует - в этом порядке и стоят кнопки. Ряд
+         стоит сразу за полками аудио - сначала загружают файлы, потом отмечают, что в сцене
+         происходит. Ничего не нажато - сцена идёт как описана. */
       if (!$('.sc-tags', c)) {
         $('.sc-auds', c).insertAdjacentHTML('afterend', '<div class="sc-tags"><span class="hint" style="font-size:12px">В этой сцене:</span>'
           + SC_TAGS.map(t => `<button class="btn mini sc-tag" type="button" data-tag="${t.id}" title="${t.tip}">${t.name}</button>`).join('')
@@ -2770,19 +2780,33 @@ export function makeRefMode(cfg) {
           const id = b.dataset.tag;
           c._tags = c._tags || new Set();
           if (c._tags.has(id)) c._tags.delete(id);
-          else { if (id === 'inst') c._tags.clear(); else c._tags.delete('inst'); c._tags.add(id); }   // проигрыш не соседствует с пением
+          else {
+            /* «поёт» и «проигрыш» - один переключатель: выбор одного снимает другое.
+               «танцует» - независимый включатель: он живёт рядом с обоими и раньше
+               гас вместе с «проигрышем», чего человек не просил. */
+            if (id === 'inst') c._tags.delete('sing');
+            else if (id === 'sing') c._tags.delete('inst');
+            c._tags.add(id);
+          }
           c._paintTags?.();
           if (root._save && !root._restoring) root._save();
         };
-        /* Включённая метка «поёт» без слов означает, что модель будет петь без текста:
-           пусть человек увидит это сразу, а не в готовом клипе. */
+        /* Честная строка рядом с меткой «поёт». Слов в тексте нет - ещё не беда: движок
+           держит аудио сцены (в клипе - её кусок трека), и по нему модель и поёт, человек
+           это проверил. Врать про «петь без слов» при живом аудио нельзя; правду говорим
+           только когда нет ни аудио, ни слов. */
         c._paintTags = () => {
           const tg = c._tags || new Set();
           $$('.sc-tag', c).forEach(b => b.classList.toggle('on', tg.has(b.dataset.tag)));
           const st = $('.sc-tag-st', c); if (!st) return;
+          const g0 = c._segWords;
+          if (g0 && g0.heard === 'fail') { st.textContent = 'слов разобрать не удалось - сцена без слов'; return; }
+          if (!tg.has('sing')) { st.textContent = ''; return; }
           const hasWords = !!singWords(c) || /<\s*d\s*>/i.test(($('textarea', c) || {}).value || '');
-          st.textContent = tg.has('sing') && !hasWords
-            ? 'слов не видно: добавьте аудио сцены или впишите слова, иначе модель будет петь без слов' : '';
+          if (hasWords) { st.textContent = ''; return; }
+          const hasAud = (c._auds || []).some(Boolean) || !!(root._filmFiles && root._filmFiles()[0]);
+          st.textContent = hasAud ? 'слов в тексте нет - модель поёт по аудио сцены'
+            : 'ни аудио, ни слов - модель поёт без слов';
         };
         c._paintTags();
       }
@@ -3344,7 +3368,14 @@ export function makeRefMode(cfg) {
         const segs = root._scSegs || [];
         const cap = Math.max(140, Math.floor(WORDS_MAX / Math.max(1, segs.length)));
         const lines = segs.map((g, i) => 'сцена ' + (i + 1) + ' = ' + fmtSc(g.a) + '-' + fmtSc(g.b) + ' (' + g.sec + ' с): '
-          + (g.words ? 'слова' + (g.lang ? ' (' + g.lang + ')' : '') + ': «' + wordsCap(g.words, cap) + '»' : 'без слов - проигрыш'));
+          /* Три честных состояния участка: слова услышаны, слов нет (проигрыш), и - самое
+             важное - разобрать не удалось. В последнем Сценаристу прямо сказано не выдумывать:
+             раньше на пустом распознавании он вписывал в сцену свои слова, и модель их потом
+             просто проговаривала вместо песни. */
+          + (g.heard === 'fail'
+            ? 'слов разобрать не удалось - не выдумывай слова, описывай видеоряд; сцена помечена как без слов'
+            : g.words ? 'слова' + (g.lang ? ' (' + g.lang + ')' : '') + ': «' + wordsCap(g.words, cap) + '»'
+              : 'без слов - проигрыш: пения и речи в этом участке нет, слов не выдумывай'));
         return ', режь трек ровно на ' + segs.length + ' сцен по этим участкам и верни ровно ' + segs.length + ' сцен: '
           + lines.join('; ')
           + (root._scSing && root._scSing()
@@ -3352,7 +3383,7 @@ export function makeRefMode(cfg) {
                сцены, они становятся репликой, и герой их читает вместо того, чтобы петь. */
             ? '. Пиши каждую сцену по смыслу и настроению слов её участка, НО сами слова в текст не переноси: персонаж поёт под трек, а слова и движение губ модель берёт из аудио этого участка. Длительность сцены - ровно длительность участка;'
             : '. Пиши каждую сцену по смыслу и настроению ИМЕННО слов её участка, длительность сцены - ровно длительность участка;')
-          + ' где слов нет (проигрыш) - пения и речи не выдумывай, только движение под музыку';
+          + ' где слов нет (проигрыш) - пения и речи не выдумывай, только движение под музыку; где сказано «слов разобрать не удалось» - слова не сочиняй, реплик <d> там не пиши и описывай видеоряд под музыку';
       };
       root._scWords = () => root._fillOnly
         ? ', верни список ровно из тех же сцен и в том же порядке: там, где описание уже есть, повтори его слово в слово, а пустые сцены допиши по музыке и общему смыслу клипа'
@@ -3653,9 +3684,12 @@ export function makeRefMode(cfg) {
         const clT = setInterval(() => { if (root._scTrack) { clearInterval(clT); return; } if (trackFile()) clipPaint(); }, 1200);
         setTimeout(() => clearInterval(clT), 300000);
         const gen = () => { const g = $('.field-btns button', srCard); if (g) g.click(); };
-        /* Память слов участков - та же мысль, что у «Клипа» со своей песней: ключем служит
-           имя трека и границы куска (одного имени мало: одна песня нарезана по-разному),
-           поэтому повторная кнопка не гоняет распознавание по второму разу. */
+        /* Память слов участков - та же мысль, что у «Клипа» со своей песней: ключем служат
+           имя трека с его размером и границы куска. Одного имени мало дважды: одна песня
+           нарезана по-разному, и - главное - под тем же именем «музыка.mp3» в карточку
+           ложится другой файл, а слова старой песни оставались висеть в сценах как
+           услышанные, и Сценарист писал клип по чужому тексту. */
+        const segKey = f => ((f && f.name) || 'трек') + '|' + ((f && f.size) || 0);
         const segCache = nm => { try { const c = JSON.parse(localStorage.getItem('h3-clip-segwords') || 'null'); return (c && c.name === nm && c.segs) || {}; } catch (e) { return {}; } };
         const segPut = (nm, k, o) => {
           try { const c = segCache(nm); c[k] = o; localStorage.setItem('h3-clip-segwords', JSON.stringify({ name: nm, segs: c })); } catch (e) { }
@@ -3664,7 +3698,10 @@ export function makeRefMode(cfg) {
            /api/speech/transcribe возвращает одну строку текста без таймкодов, и просить их
            не у чего. Поэтому слушаем каждый участок отдельным запросом - wavSlice режет буфер
            трека ровно по границам сцены, и whisper слышит только этот кусок. Буфер держится
-           только время распознавания: трек может быть на пять минут. */
+           только время распознавания: трек может быть на пять минут.
+           У участка три честных состояния: heard = 'word' (слова есть), 'empty' (слов нет -
+           проигрыш) и 'fail' (распознать не удалось). 'fail' - не пустота: это сигнал
+           Сценаристу ничего не додумывать. */
         const clipSegWords = async (segs, onStep) => {
           const f = trackFile();
           if (!f) return { ok: 0, bad: 0, why: 'трека в карточке «Аудио» нет' };
@@ -3672,32 +3709,50 @@ export function makeRefMode(cfg) {
           let buf = null;
           try { buf = await sharedAudioCtx().decodeAudioData(await f.arrayBuffer()); }
           catch (e) { return { ok: 0, bad: 0, why: 'трек не читается браузером: слова не услышаны' }; }
-          const nm = f.name || 'трек', cache = segCache(nm);
-          let ok = 0, bad = 0;
+          const nm = segKey(f), cache = segCache(nm);
+          let ok = 0, bad = 0, first = '';
           for (let i = 0; i < segs.length; i++) {
             const g = segs[i], k = Math.round(g.a * 10) + '-' + Math.round(g.b * 10);
+            g.heard = ''; g.why = '';
             if (onStep) onStep(i + 1);
             const c = cache[k];
-            if (c && String(c.text || '').trim()) { g.words = String(c.text).trim(); g.lang = c.lang || ''; if (g.words) ok++; continue; }
+            /* Пустой ответ - тоже ответ: участок без слов не переслушиваем каждый раз.
+               Ошибке не верим: её пробуем снова, а не выдаём за проигрыш. */
+            if (c && typeof c.text === 'string') {
+              g.words = String(c.text).trim(); g.lang = c.lang || '';
+              g.heard = g.words ? 'word' : 'empty';
+              if (g.words) ok++;
+              continue;
+            }
             try {
               /* wavSlice берёт (от, до), а не длительность: границы участка - время трека. */
               const j = await transcribeWav(wavSlice(buf, g.a, g.b), 'auto');
               g.words = String(j.text || '').trim();
               g.lang = j.lang_name || j.lang || '';
+              g.heard = g.words ? 'word' : 'empty';
               segPut(nm, k, { text: g.words, lang: g.lang });
-              if (g.words) ok++; else g.why = '';
+              if (g.words) ok++;
             } catch (e) {
-              bad++; g.words = ''; g.why = (e && e.message) || 'распознавание не ответило';
+              bad++; g.words = ''; g.heard = 'fail';
+              g.why = (e && e.message) || 'распознавание не ответило';
+              if (!first) first = g.why;
             }
           }
-          return { ok: ok, bad: bad, why: bad ? 'распознавание не ответило по ' + bad + ' участкам' : '' };
+          /* Одна честная строка в журнал программы: без неё «слов нет» и «слов не услышали»
+             выглядят одинаково, а причина теряется вместе со страницей. */
+          if (bad) noteMsg('клип: слова участков разобрать не удалось по ' + bad + ' из ' + segs.length + ' (' + first + ') - эти сцены пойдут без слов');
+          else if (!ok) noteMsg('клип: в ' + segs.length + ' участках трека слов не услышано - сцены пойдут без слов, Сценаристу слова не отдаём');
+          return { ok: ok, bad: bad, why: bad ? 'распознавание не ответило по ' + bad + ' участкам: ' + first : '' };
         };
-        bPlan.onclick = async () => {
-          if (root._scBusy) { toast('Сцены по треку ещё считаются: дождитесь, Сценарист уже работает'); return; }
-          if (!trackFile()) { toast('Сцены считаются от трека: положите музыку в карточку «Аудио» - она одна на весь клип'); return; }
+        /* Участки трека и их слова - общая работа кнопки «Сцены по треку» и флага «Читать
+           слова песни»: раньше слова слушала только кнопка, и с включённым флагом обычный
+           «Новый сценарий» уходил без слов - Сценарист сочинял их сам. Возвращает
+           { segs, heard, wcnt, tOff, span } или null, если трек не прочитался. */
+        const clipPlanAndHeard = async () => {
+          if (!trackFile()) { toast('Сцены считаются от трека: положите музыку в карточку «Аудио» - она одна на весь клип'); return null; }
           const d = await trackDur();
           root._scTrack = d;
-          if (!d) { toast('Длину трека прочитать не вышло - положите аудио заново'); clipPaint(); return; }
+          if (!d) { toast('Длину трека прочитать не вышло - положите аудио заново'); clipPaint(); return null; }
           const mn = Math.min(lim.min, lim.max), mx = Math.max(lim.min, lim.max);
           /* Выделенный кусок важнее всего трека: человек сам отметил, что его интересует. */
           const sel = root._clSel;
@@ -3715,7 +3770,7 @@ export function makeRefMode(cfg) {
           const cut = fitScenes(Array.from({ length: n }, () => ({ sec: Math.max(mn, Math.min(mx, Math.round(span / n))) })),
             Math.round(span), mn, mx, 0);
           let acc = tOff;
-          const segs = cut.map(s => { const g = { sec: s.sec, a: acc, b: acc + s.sec, words: '', lang: '' }; acc += s.sec; return g; });
+          const segs = cut.map(s => { const g = { sec: s.sec, a: acc, b: acc + s.sec, words: '', lang: '', heard: '', why: '' }; acc += s.sec; return g; });
           root._scPlan = segs.length;
           clipPaint();
           root._scBusy = 1; bPlan.disabled = true;
@@ -3736,14 +3791,27 @@ export function makeRefMode(cfg) {
             root._scBusy = 0; bPlan.disabled = false;
             cvHint.textContent = 'Слова участков не дослушаны: ' + ((e && e.message) || e) + '.';
             toast('Слова участков не дослушаны: ' + ((e && e.message) || e) + '. Сцены можно написать обычной кнопкой «Новый сценарий».');
-            return;
+            return null;
           }
           root._scSegs = segs;
           root._scForce = segs;   // ответ Сценариста обязан сесть ровно на эти участки
           const wcnt = segs.filter(g => g.words).length;
-          if (!heard.ok) {
-            cvHint.textContent = 'Слов не услышано ни в одном участке (' + (heard.why || 'в треке нет пения') + '): Сценарист пишет по музыке и честно помечает участки как проигрыши.';
-          }
+          /* Итог под волной - тот же, что уедет Сценаристу: услышано, проигрыш или «разобрать
+             не удалось». Слов-заглушек нигде нет. */
+          cvHint.textContent = !wcnt && heard.bad
+            ? 'Слов разобрать не удалось ни в одном участке (' + heard.why + '): Сценарист получает «слов не выдумывай, описывай видеоряд», эти сцены - без слов.'
+            : !wcnt
+              ? 'Слов не услышано ни в одном участке (' + (heard.why || 'в треке нет пения') + '): участки идут проигрышами, Сценарист слов не выдумывает.'
+              : heard.bad
+                ? 'Слова услышаны в ' + wcnt + ' участках, в ' + heard.bad + ' разобрать не удалось (' + heard.why + ') - они пойдут без слов.'
+                : 'Слова услышаны в ' + wcnt + ' участках из ' + segs.length + '.';
+          return { segs: segs, heard: heard, wcnt: wcnt, tOff: tOff, span: span };
+        };
+        bPlan.onclick = async () => {
+          if (root._scBusy) { toast('Сцены по треку ещё считаются: дождитесь, Сценарист уже работает'); return; }
+          const run = await clipPlanAndHeard();
+          if (!run) return;
+          const segs = run.segs, heard = run.heard, wcnt = run.wcnt, tOff = run.tOff, span = run.span;
           /* Описания может и не быть: герой кнопки в том, что сцены рождаются из трека.
              Пустое окно заполняем основой от самого трека и идём дальше - человек успевает
              поправить текст, пока Сценарист читает. */
@@ -3774,6 +3842,23 @@ export function makeRefMode(cfg) {
             }
           }, 800);
         };
+        /* Флаг «Читать слова песни» обещает, что Сценарист пишет сцену по словам участка.
+           Значит слово надо услышать до запроса: без этого список участков не ехал вовсе,
+           Сценарист сочинял слова, а модель их проговаривала вместо пения. Нажатие
+           «Новый сценарий» перехватывается на спуске (до своего обработчика кнопки):
+           сначала участки слушаем, потом повторяем нажатие уже со словами. */
+        srCard.addEventListener('click', e => {
+          if (!rdBox.checked || root._scBusy || root._fillOnly || (root._scSegs || []).length || !trackFile()) return;
+          const g = $('.field-btns button', srCard);
+          if (!g || !e.target || !e.target.closest || e.target.closest('.field-btns button') !== g) return;
+          e.preventDefault(); e.stopPropagation();
+          clipPlanAndHeard().then(res => {
+            root._scBusy = 0; bPlan.disabled = false;   // дальше работает сама кнопка «Новый сценарий»
+            if (res) { g.click(); return; }
+            noteMsg('клип: слов перед «Новым сценарием» услышать не удалось - Сценарист пишет по музыке, слова не выдумывает');
+            cvHint.textContent = 'Слов нет: Сценарист пишет по музыке и не выдумывает их. Кнопка «Новый сценарий» работает как обычно.';
+          });
+        }, true);
         /* Трек на весь ролик лежит в ряду карточки «Аудио»; аудио сцены - в другом ряду,
            волне нужен именно ряд ролика. */
         root.addEventListener('change', e => {

@@ -2358,7 +2358,7 @@ export function agScenesText(root) {
      попадают в куплет или припев, где проигрыш - петь некому. Строку «SCENE N | секунды»
      не трогаем: её читает программа, и ответ модели обязан вернуться в неё без прикрас,
      поэтому метки стоят отдельной строкой перед списком. */
-  const TAG_WORD = { sing: 'поёт', dance: 'танцует', inst: 'инструментал' };
+  const TAG_WORD = { sing: 'поёт', inst: 'проигрыш', dance: 'танцует' };
   const marks = [];
   cards.forEach((c, i) => {
     const tg = [...(c._tags || [])].map(k => TAG_WORD[k]).filter(Boolean);
