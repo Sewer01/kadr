@@ -321,12 +321,19 @@ class StudioMixin:
         # used to ignore this and always pass "match".
         ref_size = form.get("ref_size") if form.get("ref_size") in ("match", "max") else "max"
         audio = files.get("aud0")
+        # «Читать слова песни» выключено (норма Большого музыкального клипа): сцена не
+        # пересказывает слова - герой поёт под свой участок трека, как в разделе «Клип», где
+        # модель держит аудио сцены и потому губы идут за звуком. Интерфейс просит это полем
+        # sc_sing; чем именно держать, решается ниже, когда видно, есть ли отделение голоса.
+        sing_want = getattr(self, "_studio_mode", "") == "clipsc" and audio and form.get("sc_sing") == "1"
         # Уровень музыки в готовом ролике берётся с ползунка (децибелы), а не захардкожен. С флагом
         # «выровнять громкость» фон берётся из ровной копии файла: положение ползунка тогда значит
         # одно и то же в тихом и в громком файле. Модель при этом слушает подлинный файл.
         bed_db = bed_level(form)
         bed_file, bed_note = None, ""
-        if audio and form.get("bed_norm") == "1":
+        if audio and form.get("bed_norm") == "1" and not sing_want:
+            # в поющей сцене фон - не трек (минус из разделения или сам удержанный трек),
+            # поэтому ровная копия подлинника в расчёт не пойдёт: не гоняем ffmpeg зря
             got = (self._capture or {}).get("aud0")
             if got:
                 bed_file, bed_note = await self.bed_norm(self._long_run, got[1], got[0], self.rh())
@@ -340,6 +347,12 @@ class StudioMixin:
             if "vocal_model" in {m["role"] for m in self.missing} or "vocal_model" not in self.model_names:
                 raise web.HTTPBadRequest(text="Для «Только вокал» нужна модель MelBand. Скачайте её в разделе «Настройки».")
             vocals = self.model_names["vocal_model"]
+        # Чем поёт сцена: "vocal" - модель держит отделённый голос своего участка, фоном играет
+        # минус (тот же узел отдаёт и инструменты); "track" - модели отделения в этом ComfyUI
+        # нет, поэтому держим трек целиком, ровно как раздел «Клип», когда ему дают песню как есть.
+        sing = ("vocal" if vocals else "track") if sing_want else ""
+        sing_say = (" · поёт: голос, фоном минус" if sing == "vocal"
+                    else " · поёт: держим трек целиком" if sing == "track" else "")
         if "pika_lora" in {m["role"] for m in self.missing}:
             raise web.HTTPBadRequest(text="Файл Pika (pika_h3_flex_turbo_8step_hd_ref2va) не найден. Скачайте его в разделе «Настройки».")
         width, height = wf.resolution(aspect, quality, form)
@@ -434,9 +447,9 @@ class StudioMixin:
                                                    dmad if draft else self.model_names["pika_lora"], self.custom_loras("clipsc" if getattr(self, "_studio_mode", "") == "clipsc" else "long"), ref_size, vocals, state,
                                                    await self.preview_opts(), cont, form.get("src_project") == "1", fresh, draft,
                                                    loop=form.get("music_loop") == "1", audio_dur=float(form.get("audio_dur") or 0),
-                                                   scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file)
+                                                   scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file, sing=sing)
             plan = wf.long_plan([sc[1] for sc in scenes], cont_first=bool(cont) or form.get("src_project") == "1", fresh=fresh)
-            sub = f"сцена {k + 1} из {len(scenes)}" + (" · музыка" if audio else " · звук от модели") + bed_say
+            sub = f"сцена {k + 1} из {len(scenes)}" + (" · музыка" if audio else " · звук от модели") + bed_say + sing_say
             return await self.queue(graph, stages, {
                 "mode": "actionsc" if act else ("clipsc" if getattr(self, "_studio_mode", "") == "clipsc" else "long"), "sub": sub + (" · черновик" if draft else f" · проба {width}×{height}" if test else ""), "prompt": scenes[k][0], "aspect": aspect, "q": quality,
                 "bed_db": bed_db, "bed_note": bed_note,   # уровень музыки и честно про выравнивание: попадут в запись Библиотеки
@@ -446,11 +459,11 @@ class StudioMixin:
         graph, stages = wf.long_graph(self.model_names, scenes, width, height, seed, images, audio, start,
                                       dmad if draft else self.model_names["pika_lora"], self.custom_loras("long"), ref_size, vocals, await self.preview_opts(), fresh, False, draft,
                                       frame=files.get("srcframe"), loop=form.get("music_loop") == "1", audio_dur=float(form.get("audio_dur") or 0),
-                                      scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file)   # the continued video's last frame: a picture of its own
+                                      scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file, sing=sing)   # the continued video's last frame: a picture of its own
         run = re.sub(r"[^A-Za-z0-9]", "", form.get("run", ""))[:32]
         self._long_run = run
         total = wf.long_plan([sc[1] for sc in scenes], fresh=fresh)[-1]["acc"] / wf.FPS
-        sub = f"{len(scenes)} сцен · {len(images)} карт." + (", музыка" if audio else ", звук от модели") + (" · черновик" if draft else "") + bed_say
+        sub = f"{len(scenes)} сцен · {len(images)} карт." + (", музыка" if audio else ", звук от модели") + (" · черновик" if draft else "") + bed_say + sing_say
         meta = {"mode": "long", "sub": sub, "prompt": "\n\n".join(sc[0] for sc in scenes), "aspect": aspect, "q": quality,
                 "bed_db": bed_db, "bed_note": bed_note,   # то же, что у сцен по частям: уровень музыки и честно про выравнивание
                 "len": round(total, 1), "res": f"{width}×{height}", "seed": seed}

@@ -812,7 +812,7 @@ def _audio_bed_mix(add, bed, model_audio, stages=None, db=MUSIC_BG_DB):
 # tools/checks/golden (62 эталона, сверка до байта).
 
 
-def _heard_audio(g, audio, vocals, bed_file, ids):
+def _heard_audio(g, audio, vocals, bed_file, ids, sing=""):
     """Что слушает модель и откуда в фильме берётся фон - одна сборка для всех студий.
 
     `ids` - четыре номера нод, которые сборка занимает: (LoadAudio подлинника, загрузчик
@@ -824,26 +824,42 @@ def _heard_audio(g, audio, vocals, bed_file, ids):
       bed_src - дорожка, из которой режут фон фильма: тот же подлинник, а когда включено
                 выравнивание громкости - ровная копия `bed_file` (СВОЯ нода LoadAudio:
                 нумерованные ноды референсов и то, что слушает модель, не сдвигаются);
-      held    - та самая галочка, `bool(audio and vocals)`: модель держит голос из файла и
-                потому сочинённый звук не продолжается на стыке и лесенка затухания ему не
-                нужна (`_audio_fade`), а латент прижимается (`_held_audio_latent`).
+      held    - прижимать ли звуковой латент (`_held_audio_latent`): модель держит звук из
+                файла и потому сочинённый звук не продолжается на стыке и лесенка затухания
+                ему не нужна (`_audio_fade`).
     Без `audio` ни одна нода не появляется: модель сочиняет звук сама, как когда файла нет.
-    Фон всегда берётся из файла, а не из отделённого голоса: в удержанном голосе музыки нет,
-    и фоном играл бы только голос.
+    Фон берётся из файла, а не из отделённого голоса: в удержанном голосе музыки нет,
+    и фоном играл бы только голос. Исключение - `sing="vocal"` ниже: там фон берётся ровно
+    из того же разделения, но из ВТОРОГО выхода узла, то есть из минуса.
+
+    `sing` - режим поющей сцены Большого музыкального клипа (флаг «Читать слова песни»
+    выключен). "" - как во всех студиях раньше. "vocal" - модель держит отделённый голос
+    своего участка трека (губы идут за словами песни, как в разделе «Клип»), а фоном ролика
+    играет минус: MelBandRoFormerSampler отдаёт двумя выходами (vocals, instruments), и
+    второй - это инструменты. Ровная копия трека тут не нужна: фоном играет не трек.
+    "track" - модели отделения голоса в этом ComfyUI нет, поэтому держим подлинник целиком
+    (ровно то, что делает раздел «Клип», когда ему дают песню как есть): губы идут за
+    звуком трека, минусом отдельно фон не делают - фон и есть этот трек, и вторая его
+    копия под ним только подняла бы громкость (см. `sing` в long_part_graph).
     """
     src_id, loader_id, sep_id, bed_id = ids
     heard = [src_id, 0]     # what the model hears; the finished video always carries the full track
     bed_src = [src_id, 0]   # откуда берётся фон фильма: свой файл, а с выравниванием - его ровная копия
+    held = bool(audio and vocals)
     if audio:
         g[src_id] = {"class_type": "LoadAudio", "inputs": {"audio": audio}}
         if vocals:  # voice only: helps lip sync, the music in the result stays complete
             g[loader_id] = {"class_type": "MelBandRoFormerModelLoader", "inputs": {"model_name": vocals}}
             g[sep_id] = {"class_type": "MelBandRoFormerSampler", "inputs": {"model": [loader_id, 0], "audio": [src_id, 0]}}
             heard = [sep_id, 0]
-        if bed_file:   # ровная копия грузится СВОЕЙ нодой: нумерованные ноды референсов и то, что
-            g[bed_id] = {"class_type": "LoadAudio", "inputs": {"audio": bed_file}}   # слушает модель, не сдвигаются
-            bed_src = [bed_id, 0]
-    return heard, bed_src, bool(audio and vocals)
+            if sing == "vocal":   # фон ролика = минус: второй выход того же разделения
+                bed_src = [sep_id, 1]
+        elif sing == "track":   # отделения голоса нет: держим трек целиком, как раздел «Клип»
+            held = True
+        if bed_file and bed_src == [src_id, 0]:   # ровная копия грузится СВОЕЙ нодой: нумерованные ноды
+            g[bed_id] = {"class_type": "LoadAudio", "inputs": {"audio": bed_file}}   # референсов и то, что
+            bed_src = [bed_id, 0]   # слушает модель, не сдвигаются; с минусом копия не нужна
+    return heard, bed_src, held
 
 
 def _held_audio_latent(add, heard, at, total, audio_vae):
@@ -925,7 +941,7 @@ def _sample_scene(add, v_latent, a_latent, cond, model, seed_scene, sampler_id="
     return smp, add("VAEDecode", samples=[smp, 1], vae=video_vae)
 
 
-def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pika=None, extra_loras=(), ref_size="match", vocals=None, preview=None, fresh=(), audio_cont=False, draft=False, frame=None, loop=False, audio_dur=0.0, scene_audios=(), bed_db=MUSIC_BG_DB, bed_file=None):
+def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pika=None, extra_loras=(), ref_size="match", vocals=None, preview=None, fresh=(), audio_cont=False, draft=False, frame=None, loop=False, audio_dur=0.0, scene_audios=(), bed_db=MUSIC_BG_DB, bed_file=None, sing=""):
     """Scenes [(prompt, seconds), ...] rendered one after another; every next scene continues the last second of the
     previous one (latent cut + noise mask), with the same reference pictures, and optionally follows a music track.
 
@@ -934,12 +950,14 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
     остаётся в ролике, а файл играет под ним фоном тише (`_audio_bed_mix`); модель держит дорожку
     файла, только когда задан `vocals`. `bed_db` - уровень фона в децибелах (ползунок), `bed_file` -
     ровная по громкости копия файла: фон берётся из неё, а модель по-прежнему слушает подлинный файл.
+    `sing` - поющая сцена Большого клипа ("vocal" - держим голос, фоном минус; "track" - держим
+    весь трек, и отдельный фон не нужен: он и есть трек). См. `_heard_audio`.
     """
     # модельная цепочка, предпросмотр и ноды сэмплера/расписания - общие на весь фильм и на одну сцену
     g, model = _long_base(m, pika, extra_loras, draft, preview)
     # то, что слушает модель, фон фильма и галочка «модель слушает только голос» - общей
     # сборкой (`_heard_audio`), как в сцене по частям и в Экшн-студии
-    heard, bed_src, held = _heard_audio(g, audio, vocals, bed_file, ("11", "12", "13", "15"))
+    heard, bed_src, held = _heard_audio(g, audio, vocals, bed_file, ("11", "12", "13", "15"), sing=sing)
     stages = {n: "load" for n in g}
     plan = long_plan([sc[1] for sc in scenes], fresh=fresh)
     nid = [200]
@@ -1003,7 +1021,7 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
         stages.update({ref: "encode", smp: "sample", img: "decode"})
         scene_of[smp] = i
         prev_lat, prev_img = [smp, 1], all_img
-    if audio:
+    if audio and sing != "track":
         need = round(plan[-1]["acc"] / FPS, 3)
         left = max(0.0, float(audio_dur or 0) - float(start))
         bed_used, bed_at = bed_src, float(start)
@@ -1030,16 +1048,20 @@ LONG_STATE_TOKENS = 17   # latent tokens of the last second(s) of a scene that t
 
 def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start=0.0, pika=None, extra_loras=(),
                     ref_size="match", vocals=None, state=None, preview=None, src=None, cont_plan=False, fresh=(), draft=False, loop=False, audio_dur=0.0, scene_audios=(),
-                    bed_db=MUSIC_BG_DB, bed_file=None):
+                    bed_db=MUSIC_BG_DB, bed_file=None, sing=""):
     """Scene number `k` (0-based) of the long video as its own job. Scene 0 starts fresh; scene k > 0 continues from the saved
     latent tail of scene k-1 (`state`, a .latent file in ComfyUI's input folder). The clip it saves has the overlap with the
     previous scene cut off, so the clips join end to end. Also saves the tail of its own latent for scene k+1.
-    `bed_db` и `bed_file` - то же, что в long_graph: уровень фона в децибелах и его ровная копия."""
+    `bed_db` и `bed_file` - то же, что в long_graph: уровень фона в децибелах и его ровная копия.
+    `sing` - поющая сцена Большого клипа: "vocal" - модель держит отделённый голос своего участка
+    трека (губы за словами песни), фоном играет минус; "track" - отделения голоса нет, держим весь
+    трек и не кладём под него вторую копию. См. `_heard_audio`.
+    """
     # модельная цепочка, предпросмотр и ноды сэмплера/расписания - общие на весь фильм и на одну сцену
     g, model = _long_base(m, pika, extra_loras, draft, preview)
     # то, что слушает модель, фон клипа и галочка «модель слушает только голос» - той же общей
     # сборкой, что в остальном фильме и в Экшн-студии (`_heard_audio`)
-    heard, bed_src, held = _heard_audio(g, audio, vocals, bed_file, ("11", "12", "13", "15"))
+    heard, bed_src, held = _heard_audio(g, audio, vocals, bed_file, ("11", "12", "13", "15"), sing=sing)
     stages = {n: "load" for n in g}
     cont = bool(src) and k == 0   # the first scene continues a video the user already has (src = (file in ComfyUI input, frames))
     plan = long_plan([sc[1] for sc in scenes], cont_first=bool(src) or cont_plan, fresh=fresh)   # a project that continues an existing video
@@ -1098,7 +1120,9 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
     # soft edges: this clip is joined to the others later, a jump of sound at the join is hidden by a short fade
     # лесенка нужна только сочинённому звуку: держит модель голос из файла - лесенка резала бы речь
     aud = _audio_fade(add, aud, round(clip_len / FPS, 3), head=bool((k or cont) and not held), tail=not held)
-    if audio:
+    if audio and sing != "track":
+        # с "track" отдельного фона нет: в клипе уже лежит удержанный трек целиком,
+        # вторая его копия под ним только подняла бы громкость
         a0 = start + (p["acc_before"] / FPS if k else 0)
         if loop and audio_dur and a0 > float(audio_dur) - 0.4:
             # this scene sits past the end of the track: take its place inside the repeated copy
