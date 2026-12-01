@@ -1488,7 +1488,10 @@ export function makeRefMode(cfg) {
      сам. Если их нет в тексте сцены, модель получает их отдельной строкой, иначе губы
      попадают в неизвестно что. */
   const singWords = c => ((c._audWords || []).map(x => String(x || '').trim()).filter(Boolean).join(' ')
-    || (c._auds || []).map((f, j) => f ? String(agWordsFor(c, j) || '').trim() : '').filter(Boolean).join(' '));
+    || (c._auds || []).map((f, j) => f ? String(agWordsFor(c, j) || '').trim() : '').filter(Boolean).join(' ')
+    /* В клипе у сцены нет своего аудио - её песня это кусок общего фона. Его слова слышит
+       «Сцены по треку»; без них сцена пела бы неизвестно что, и подсказка под меткой врала. */
+    || String((c._segWords || {}).words || '').trim());
   const tagTxt = (c, txt) => {
     if (!txt || !c._tags || !c._tags.size) return txt;
     const line = SC_TAGS.filter(t => tagOn(c, t.id)).map(t => SC_TAG_TXT[t.id]).join(' ');
@@ -1637,6 +1640,26 @@ export function makeRefMode(cfg) {
       if (root._save && !root._restoring) root._save();
     }
     root._ready = readyUpTo; root._sig = sig;
+    /* Пуск сцены: её прежний клип убирается с глаз в тот же миг, а не когда придёт новый.
+       Иначе человек смотрит на старый ролик с плашкой «готово» и не понимает, что расчёт
+       уже пошёл. Убирается только показ в сцене - проигрыватель ленты, плашка «готово»,
+       «старая версия»; файл на диске и карточка в Библиотеке остаются как были. Старое
+       видео не прячется «до лучших времён»: после неудачи оно не вернётся, и это честно -
+       сцена всё равно делается заново. */
+    root._clearRun = (from, to) => {
+      const cards = $$('.sc', root);
+      const a = Math.max(0, from | 0), b = to === 'end' ? cards.length - 1 : Math.max(a, to | 0);
+      let n = 0;
+      for (let i = a; i <= b && i < cards.length; i++) {
+        const c = cards[i]; if (!c) continue;
+        if ((c._dn && (c._dn.draft || c._dn.final)) || (c._old && (c._old.draft || c._old.final))) n++;
+        c._dn = { draft: null, final: null }; c._old = null;
+      }
+      if (!n) return 0;
+      renderTL(); showClip(); refreshStates();
+      if (root._save && !root._restoring) root._save();
+      return n;
+    };
     root._canGo = i => i === 0 || freshAt()[i] || sigOk($$('.sc', root)[i - 1]);   // a scene may start when it needs no previous one, or the previous one is ready
     S.onSizeChange = kind => {   // another size (or format): the ready scenes were made in the old one, they stay on the ribbon as an old version
       const modes = kind === 'aspect' ? ['draft', 'final'] : [root._q]; let any = false;
@@ -1938,6 +1961,14 @@ export function makeRefMode(cfg) {
           if (x.fresh !== undefined) { const fb = $('.sc-fresh', c); if (fb) fb.checked = !!x.fresh; }
           if (lost.length) back.push('сцена ' + (i + 1) + ': ' + lost.join(', '));
           if (cfg.clipScenes && (root._scSegs || [])[i]) c._segWords = root._scSegs[i];
+          if (cfg.clipScenes && !c._tagsTouched) {
+            /* Метку никто не трогал - значит она живёт по тексту новой сцены: речевая реплика
+               «<d>» и участок трека без слов означают, что сцена не поёт. Там, где человек
+               метку ставил сам, ответ Сценариста её не перекраивает. */
+            const g1 = c._segWords;
+            const noSing = /<\s*d\s*[ >]/i.test(ta.value) || (g1 && !g1.words);
+            c._tags = new Set(noSing ? [] : ['sing']);
+          }
           c._paint?.();
           c._paintTags?.();   // текст сцены сменился: строка под метками должна соответствовать ему
         });
@@ -1952,7 +1983,8 @@ export function makeRefMode(cfg) {
       const keep = $$('.sc', root).map(c => ({
         files: (c._files || []).slice(), auds: (c._auds || []).slice(), src: (c._audSrc || []).slice(),
         sel: (c._audSel || []).slice(), dur: (c._audDur || []).slice(), fresh: !!$('.sc-fresh', c)?.checked,
-        base: c._baseFixed || 0, words: (c._audWords || []).slice(), tags: [...(c._tags || [])], prompt: ($('textarea', c) || {}).value || "",
+        base: c._baseFixed || 0, words: (c._audWords || []).slice(), tags: [...(c._tags || [])], touched: !!c._tagsTouched,
+        prompt: ($('textarea', c) || {}).value || "",
       }));
       /* Файл сцены живёт под её номером места: у второй сцены десятки от 20. Когда ответов
        приходит больше или меньше, чем карточек, место съезжает и полка остаётся пустой, хотя
@@ -1987,8 +2019,11 @@ export function makeRefMode(cfg) {
       /* Метки человек ставил руками, Сценарист про них не знает: поэтому карточка,
          вставшая на то же место, получает метки прежней сцены этого места. */
       $$('.sc', root).forEach((c, i) => {
-        const tg = keep[i] && keep[i].tags;
-        if (tg && tg.length) { c._tags = new Set(tg); c._paintTags?.(); }
+        /* Метки возвращаются только там, где их трогал человек, - даже пустой набор есть его
+           решение («поёт» он сам снял). Нетронутая карточка получает умолчание заново: оно
+           зависит от текста новой сцены, и правка Сценариста не должна его перекрывать. */
+        const k0 = keep[i] || {};
+        if (k0.touched) { c._tags = new Set(k0.tags || []); c._tagsTouched = 1; c._paintTags?.(); }
       });
       /* Клип без флага «Читать слова песни»: сцена, у участка которой услышаны слова,
          получает метку «поёт» - она дописывает в текст модели «sings to the camera, clear
@@ -2002,7 +2037,12 @@ export function makeRefMode(cfg) {
           /* Карточка знает про свой участок трека: по ней подсказка под метками скажет
              правду - слова услышаны, участок без слов или слова разобрать не удалось. */
           c._segWords = g0;
-          if (!(root._scSing && root._scSing()) || !g0.words) { c._paintTags?.(); return; }
+          if (!(root._scSing && root._scSing()) || !g0.words) {
+            /* Участок без слов - петь в нём нечего: метка «поёт», включённая по умолчанию,
+               там не нужна. Метку, возвращённую с прежней карточки, не трогаем - её выбрал человек. */
+            if (!g0.words && c._tags && c._tags.has('sing') && !(keep[i] || {}).touched) c._tags.delete('sing');
+            c._paintTags?.(); return;
+          }
           c._tags = c._tags || new Set();
           if (c._tags.has('inst')) { c._paintTags?.(); return; }
           c._tags.add('sing'); c._paintTags?.();
@@ -2255,7 +2295,9 @@ export function makeRefMode(cfg) {
           bed: $('.lm-beddb', root).value, bednorm: !!$('.lm-bednorm', root).checked,   // уровень музыки и выравнивание: их помним тоже
           aspect: S.aspect, q: S.q, cw: S.cw || 0, ch: S.ch || 0, src: root._src ? { id: root._src.id || '', name: root._src.name } : null,
           fw: { 1: (root._faudWords || [])[1] || '', 2: (root._faudWords || [])[2] || '' },   // слова общих образцов: их тоже помним
-          scenes: $$('.sc', root).map(c => ({ prompt: $('textarea', c).value, sec: +$('input[type=range]', c).value, lng: !!c._longSec, fresh: !!$('.sc-fresh', c)?.checked, nimg: 9, var: c._var || 0, tags: [...(c._tags || [])], words: (c._audWords || []).slice(), base: c._baseFixed || 0,
+          scenes: $$('.sc', root).map(c => ({ prompt: $('textarea', c).value, sec: +$('input[type=range]', c).value, lng: !!c._longSec, fresh: !!$('.sc-fresh', c)?.checked, nimg: 9, var: c._var || 0, tags: [...(c._tags || [])], words: (c._audWords || []).slice(),
+            sw: ((c._segWords && { a: +c._segWords.a || 0, b: +c._segWords.b || 0, lang: c._segWords.lang || '', words: c._segWords.words }) || null),   // слова своего участка трека: они видны на карточке
+            base: c._baseFixed || 0,
             done: c._dn.final ? { sig: c._dn.final.sig, url: c._dn.final.url, id: c._dn.final.id, text: c._dn.final.text } : null,
             draftDone: c._dn.draft ? { sig: c._dn.draft.sig, url: c._dn.draft.url, id: c._dn.draft.id, text: c._dn.draft.text } : null })) };
         const all = loadAll(); all[run] = proj;
@@ -2344,7 +2386,15 @@ export function makeRefMode(cfg) {
       renumber(); sceneReconcile(root);   // в проекте номер места не хранится: его надо поделить заново
       /* Метки сцены лежат в проекте рядом с её длиной: лента с «поёт» и «проигрыш»
          возвращается такой, какой человек её оставил. */
-      $$('.sc', root).forEach((c, i) => { c._var = (p.scenes[i] || {}).var || 0; c._tags = new Set((p.scenes[i] || {}).tags || []); c._paintTags?.(); });
+      $$('.sc', root).forEach((c, i) => {
+        c._var = (p.scenes[i] || {}).var || 0;
+        /* Слова участка трека возвращаются на карточку вместе с проектом: без них сцена после
+           перезапуска пела бы «неизвестно что», а поле под метками стояло бы пустым. */
+        const sw = (p.scenes[i] || {}).sw;
+        c._segWords = sw && String(sw.words || '').trim() ? { a: +sw.a || 0, b: +sw.b || 0, lang: sw.lang || '', heard: 'word', words: String(sw.words) } : null;
+        c._paintSegWords?.();
+      });
+      $$('.sc', root).forEach((c, i) => { c._tags = new Set((p.scenes[i] || {}).tags || []); c._paintTags?.(); });
       root._sel = 0;
       const cards = $$('.sc', root);
       root._restoring = true;   // shelves fill in asynchronously: while they are empty, no check may call a true tag a lie
@@ -2773,12 +2823,16 @@ export function makeRefMode(cfg) {
          происходит. Ничего не нажато - сцена идёт как описана. */
       if (!$('.sc-tags', c)) {
         $('.sc-auds', c).insertAdjacentHTML('afterend', '<div class="sc-tags"><span class="hint" style="font-size:12px">В этой сцене:</span>'
-          + SC_TAGS.map(t => `<button class="btn mini sc-tag" type="button" data-tag="${t.id}" title="${t.tip}">${t.name}</button>`).join('')
+          /* «поёт» и «проигрыш» - один переключатель, «танцует» - отдельный включатель, и между
+             группами стоит чёрточка: без неё три кнопки читаются как один выбор из трёх. */
+          + SC_TAGS.map(t => (t.id === 'dance' ? '<i class="sc-tag-sep" aria-hidden="true" title="«танцует» - отдельный включатель: он не спорит с «поёт» и «проигрыш»"></i>' : '')
+            + `<button class="btn mini sc-tag" type="button" data-tag="${t.id}" title="${t.tip}">${t.name}</button>`).join('')
           + '<span class="hint sc-tag-st" style="font-size:12px"></span></div>');
         $('.sc-tags', c).onclick = e => {
           const b = e.target.closest('.sc-tag'); if (!b) return;
           const id = b.dataset.tag;
           c._tags = c._tags || new Set();
+          c._tagsTouched = 1;   // метку трогал человек: сценарист и умолчание её больше не меняют
           if (c._tags.has(id)) c._tags.delete(id);
           else {
             /* «поёт» и «проигрыш» - один переключатель: выбор одного снимает другое.
@@ -2798,6 +2852,7 @@ export function makeRefMode(cfg) {
         c._paintTags = () => {
           const tg = c._tags || new Set();
           $$('.sc-tag', c).forEach(b => b.classList.toggle('on', tg.has(b.dataset.tag)));
+          c._paintSegWords?.();   // строка слов под метками говорит и про флаг «Читать слова песни»
           const st = $('.sc-tag-st', c); if (!st) return;
           const g0 = c._segWords;
           if (g0 && g0.heard === 'fail') { st.textContent = 'слов разобрать не удалось - сцена без слов'; return; }
@@ -2809,6 +2864,43 @@ export function makeRefMode(cfg) {
             : 'ни аудио, ни слов - модель поёт без слов';
         };
         c._paintTags();
+        /* Слова своего участка трека живут на карточке сцены: их слышит «Сцены по треку»,
+           их поёт герой, а до сих пор они оставались только в чате Сценариста и в подсказке
+           под метками. Поле можно поправить руками - оно и пойдёт в расчёт. */
+        {
+          const mm0 = s => Math.floor((+s || 0) / 60) + ':' + String(Math.round((+s || 0) % 60)).padStart(2, '0');
+          const wbox = document.createElement('div');
+          wbox.className = 'sc-seg'; wbox.hidden = true;
+          wbox.innerHTML = '<div class="hint sc-seg-l" style="font-size:12px;margin-top:6px"></div>'
+            + '<textarea class="sc-seg-ta" rows="2" placeholder="Слова этого участка трека - их поёт эта сцена"></textarea>';
+          $('.sc-tags', c).after(wbox);
+          const wlbl = $('.sc-seg-l', wbox);
+          const wta = $('.sc-seg-ta', wbox);
+          wta.oninput = () => {
+            c._segWords = Object.assign({ a: 0, b: 0, heard: 'man' }, c._segWords || {}, { words: wta.value });
+            c._paintTags?.();
+            if (root._save && !root._restoring) root._save();
+          };
+          c._paintSegWords = () => {
+            const g0 = c._segWords, has = !!(g0 && String(g0.words || '').trim());
+            wbox.hidden = !has;
+            if (!has) return;
+            if (document.activeElement !== wta) wta.value = String(g0.words || '');
+            const gA = g0.a != null ? g0.a : g0.start || 0, gB = g0.b != null ? g0.b : g0.end || 0;
+            wlbl.textContent = 'Слова участка трека ' + mm0(gA) + '–' + mm0(gB) + (g0.lang ? ' (' + g0.lang + ')' : '')
+              + (root._scSing && root._scSing()
+                ? ': их поёт сцена; в текст для модели слова не пишутся - губы берутся из вокала участка'
+                : ': флаг «Читать слова песни» включён - слова уйдут в текст для модели');
+          };
+          c._paintSegWords();
+        }
+        /* В клипе трек - голос сцены: новая сцена по умолчанию «поёт». Не получают метку
+           сцена, у которой в тексте уже стоит речевая реплика <d>, и та, где участок трека
+           оказался проигрышем - пения там нет. Снять метку можно самой кнопкой. */
+        if (cfg.clipScenes && !c._tags) {
+          c._tags = new Set(/<\s*d\s*[ >]/i.test(String(txt || '')) ? [] : ['sing']);
+          c._paintTags(); c._paintSegWords?.();
+        }
       }
       $('.sc-auds', c).onclick = e => {
         const b = e.target.closest('[data-a]'); if (!b) return;
@@ -3188,6 +3280,20 @@ export function makeRefMode(cfg) {
     queueMicrotask(() => queueMicrotask(() => {   /* the order of the page: main settings, pictures, scenes; the rare things are folded */
       const col = $('.col', root), top = $('.rm-params', root), refsCard = $('.rm-imgs', root).closest('.card'), musCard = $('.lm-snd', root).closest('.card'), scCard = $('.lm-scenes', root).parentElement;
       const hdr = $('.card-h', top), mk = (cls, html) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; };
+      /* Имя трека живёт в ШАПКЕ карточки «Аудио»: карточка, как и все остальные раздела,
+         сворачивается под кат, и свёрнутая она обязана говорить, что в ней лежит. Раньше
+         её держали раскрытой силой - трек было видно, но клип переставал походить на
+         раздел со свёрнутыми карточками. */
+      let musFold = null;
+      const musFoldSync = () => {
+        if (!musFold) return;
+        const f = (root._filmFiles && root._filmFiles()[0]) || null;
+        musFold.hidden = !f;
+        musFold.textContent = f ? 'Фон ролика (Audio 1): ' + f.name
+          + (root._scTrack ? ' · ' + Math.floor(root._scTrack / 60) + ':' + String(root._scTrack % 60).padStart(2, '0') : '') : '';
+        musFold.title = f ? 'Фон всего ролика лежит в этой карточке: раскройте её, чтобы обрезать трек, поменять «Начать с» или позвать «Сцены по треку»' : '';
+      };
+      root._musFoldSync = musFoldSync;
       $('h3', hdr).innerHTML = '<span class="n">5</span>Параметры';
       $('.lm-qnote', root)?.remove();
       const how = $('details.agvar', top); if (how) how.open = false;
@@ -3535,6 +3641,9 @@ export function makeRefMode(cfg) {
               ? 'Клип поёт: слова в текст сцен не пишутся, а модель держит ВЕСЬ трек целиком (модели отделения голоса нет - «Настройки», роль «Отделение голоса») - губы идут за звуком трека, как в разделе «Клип», отдельного минуса нет.'
               : 'Клип поёт: слова участка трека в текст сцены не пишутся - модель держит вокал своего участка, губы идут за словами песни, а минус играет фоном. Флаг «Читать слова песни» вернёт прежнее: герой произносит то, что написал Сценарист.');
           try { root._setSndState && root._setSndState(root._snd); } catch (e) { }
+          /* Под полем слов сцены написано, куда они пойдут, - значит перевесить надо сразу
+             после переключения флага, а не только когда карточку перерисуют. */
+          $$('.sc', root).forEach(cc => { try { cc._paintSegWords && cc._paintSegWords(); cc._paintTags && cc._paintTags(); } catch (e) { } });
         };
         rdBox.onchange = () => {
           try { localStorage.setItem('h3-clip-read-' + cfg.mode, rdBox.checked ? '1' : '0'); } catch (e) { }
@@ -3668,6 +3777,7 @@ export function makeRefMode(cfg) {
               + (root._scPlan ? ' · на трек ' + root._scPlan + ' сцен' : '')
             : 'Трека ещё нет: положите аудио в карточку «Аудио» - оно одно на весь клип, и от него считаются сцены.';
           bPlan.disabled = !!root._scBusy;
+          try { musFoldSync(); } catch (e) { }   // имя трека в шапке живёт вместе с карточкой, свёрнута она или нет
           /* Кнопка, которая молча refuses, читается как сломанная: без трека она теперь
              живая и нажатие говорит, чего не хватает, а серой становится только пока
              Сценарист пишет. */
@@ -3795,6 +3905,12 @@ export function makeRefMode(cfg) {
           }
           root._scSegs = segs;
           root._scForce = segs;   // ответ Сценариста обязан сесть ровно на эти участки
+          /* Карточек ровно столько, сколько участков: слова ложатся на них сразу, не дожидаясь
+             ответа Сценариста. Если он молчит или ответ не сойдётся, человек всё равно видит,
+             что поёт каждая сцена, и может поправить текст сам. */
+          if ($$('.sc', root).length === segs.length) $$('.sc', root).forEach((cc, j) => {
+            cc._segWords = segs[j]; cc._paintSegWords?.(); cc._paintTags?.();
+          });
           const wcnt = segs.filter(g => g.words).length;
           /* Итог под волной - тот же, что уедет Сценаристу: услышано, проигрыш или «разобрать
              не удалось». Слов-заглушек нигде нет. */
@@ -3938,6 +4054,12 @@ export function makeRefMode(cfg) {
           ' их кладут кнопкой под флагами. Обрезать и глушить лесенкой можно каждый - прибор открывается под тем рядом, к которому относится аудио.' +
           ' Всё аудио разом унесёт сценаристу кнопка «🤖 Всё к сценаристу» в заголовке карточки «Сцены».</small>';
         $('.card-h', musCard).insertAdjacentElement('afterend', fw);
+        /* Плашка с именем трека - в шапку карточки: видна и когда карточка свёрнута
+           (гаснет она только в раскрытом виде, чтобы не дублировать строку файла). */
+        musFold = document.createElement('span');
+        musFold.className = 'mus-fold'; musFold.hidden = true;
+        $('.card-h', musCard).append(musFold);
+        queueMicrotask(musFoldSync);
         // the old tile stays in the tree - the calculation reads its field - but it is not shown:
         // the row above is what the person sees and uses
         const media = $('.rm-media', musCard);
@@ -4046,6 +4168,7 @@ export function makeRefMode(cfg) {
         const chipRow = () => $('.rm-tokens', root);
         const syncFilm = () => {
           const f = frow.files[0];
+          try { musFoldSync(); } catch (e) { }   // трек сменился - имя в шапке карточки тоже
           const s = $('.rm-auds .slot', root);
           const want = f ? 'own' : 'none';
           if (root._snd !== want) { try { setSnd(want); } catch (e) { } }
@@ -4132,14 +4255,11 @@ export function makeRefMode(cfg) {
       const syncMus = () => { musCard.hidden = false; };   // the action studio has a soundtrack of its own now
       new MutationObserver(syncMus).observe($('.lm-own', root), { attributes: true, attributeFilter: ['hidden'] }); syncMus();
       /* У клипа герой - трек: ряд «Начать с», волна, «Сцены по треку» и строка «Трек: …»
-         стоят в теле карточки «Аудио», а теле карточек по общему правилу свёрнуты. Значит
-         в клипе эта карточка всегда открыта и сама не сворачивается: иначе клип выглядит
-         точь-в-точь как Студия, а его собственные кнопки видны только после щелчка. */
-      if (cfg.clipScenes) {
-        const open = () => { musCard._foldAll = 1; musCard.classList.remove('fold', 'collapsed'); };
-        open();
-        new MutationObserver(open).observe(musCard, { attributes: true, attributeFilter: ['class'] });
-      }
+         стоят в теле карточки «Аудио». Раньше эту карточку в клипе держали раскрытой
+         силой (MutationObserver снимал с неё свёртку), иначе кнопки были видны только
+         после щелчка. Теперь карточка складывается на общих правах: имя трека видно в её
+         шапке, а кнопка «Сцены по треку», чтение длины и распознавание слов читают файл
+         из ряда, а не с экрана, - свёрнутая карточка им не мешает. */
       $('h3', scCard).innerHTML = '<span class="n">4</span>Сцены';
       // under the open scene: the big buttons, the tags; the rest is folded
       const sceneBox = $('.lm-scenes', root), chain = $('.lm-chain', root), fin = $('.lm-final', root), src = $('.lm-src', root), foot = $('.ta-foot', scCard);
@@ -4282,15 +4402,16 @@ export function makeRefMode(cfg) {
       const clrSc = document.createElement('button'); clrSc.type = 'button'; clrSc.className = 'btn mini lm-clearscenes';
       clrSc.textContent = 'Очистить все сцены';
       clrSc.style.cssText = 'margin:0 0 10px';
-      clrSc.title = 'Стирает тексты всех сцен и их собственные фото. Общие изображения героя и места остаются на месте';
+      clrSc.title = 'Стирает тексты всех сцен, их собственные фото и их готовые клипы на экране. Общие изображения героя и места остаются на месте; клипы, уже сохранённые в Библиотеку, не удаляются';
       clrSc.onclick = () => confirmBox('Очистить все сцены?',
-        'Тексты всех сцен и их собственные фото будут стёрты, останется одна пустая сцена. Общие изображения, звук и готовые видео не трогаются.', 'Очистить', () => {
+        'Тексты всех сцен, их собственные фото и их готовые видео будут убраны, останется одна пустая сцена. Общие изображения и звук не трогаются; ролики, уже сохранённые в Библиотеку, останутся в ней.', 'Очистить', () => {
           root._pushUndo?.();
+          root._chainPart = null; root._chainEnd = null; root._pending = null;   // цепочка не должна догнать уже очищенную ленту
           $$('.sc', root).forEach(x => x.remove());
           root._run = Math.random().toString(36).slice(2, 12); root._sel = 0;
           addScene('', 10); recount(); refreshStates(); renderTL(); showClip();
           const pv = $('.rm-preview', root); if (pv && pv._reset) pv._reset();   // и предпросмотр сцены пустеет
-          toast('Сцены очищены: осталась одна пустая, общие фото на месте');
+          toast('Сцены очищены: тексты, фото и видео убраны, осталась одна пустая; ролики в Библиотеке целы');
         });
       /* Общий ряд картинок студий сцен больше не стоит отдельной строкой под сценами:
          он остаётся донором тегов, а видит человек один ряд - в окне «Сценарий», куда
@@ -4314,12 +4435,15 @@ export function makeRefMode(cfg) {
     // the «Очистить» button of the section: in this mode the scenes are the text
     root._hasText = () => $$('.sc textarea', root).some(t => t.value.trim());
     root._clearScenes = () => {
+      root._chainPart = null; root._chainEnd = null; root._pending = null;   // цепочка не должна догнать уже очищенную ленту
       $$('.sc', root).forEach(c => c.remove());
       addScene('', 10);
       if (root._forgetProject) root._forgetProject(); else root._run = Math.random().toString(36).slice(2, 12);   // новый пустой проект; старый стирается везде, а не только с глаз
       // клип последней сцены жил в проигрывателе ленты: без этой пары он оставался на экране
       // и после того, как сцен уже нет, - человек читал это как «очистка не сработала»
       recount(); renderTL(); showClip(); refreshStates();
+      // и правое окно обязано опустеть вместе со сценами: там тоже стоит готовый ролик
+      const pv = $('.rm-preview', root); if (pv && pv._reset) pv._reset();
     };
     /* «Очистить всё» в сценных студиях должно убирать и фон ролика со всеми его полями:
        трек живёт не на плите, а в своём ряду, и обычный клик по крестику до него не
@@ -4334,6 +4458,7 @@ export function makeRefMode(cfg) {
       root._loop = true; const lp = $('.lm-loop', root); if (lp) lp.checked = true;
       root._clSel = null; root._clPeaks = null; root._scTrack = 0; root._scPlan = 0;
       try { if (root._clipPaint) root._clipPaint(); } catch (e) { }
+      try { if (root._musFoldSync) root._musFoldSync(); } catch (e) { }   // трека нет - и имя его из шапки карточки уходит
       try { if (root._base === 'cont') setBase('own'); } catch (e) { }
       try { if (root._paintSrTags) root._paintSrTags(); } catch (e) { }
     };
@@ -4534,6 +4659,20 @@ export function makeRefMode(cfg) {
     passes: () => cfg.scenes ? $$('.sc', root).map(() => root._q === 'draft' ? 4 : 8) : cfg.stepCount === 10 ? [10] : cfg.stepCount === 'user' ? [S.steps] : S.faithful ? [13] : [8, 4],
     get twoPass() { return cfg.graph === 'hybrid' && !S.faithful; },
     target: () => $('.ref img', imgsEl),
+    /* Пуск принят: прошлое видео сцены уходит с экрана сразу. Одна сцена - только она;
+       цепочка «Сделать все сцены» - все, которые пойдут заново (те, что до начала
+       цепочки, пересчитывать не будут, и их клипы врать не должны); весь ролик одним
+       файлом - вся лента. */
+    onStarted: () => {
+      if (!cfg.scenes || !root._clearRun) return;
+      if (root._mode !== 'parts') { root._clearRun(0, 'end'); return; }
+      if (root._startTest) return;   // проба размера: клип сцены при ней остаётся на месте
+      /* Цепочка «Сделать все сцены» идёт от своей сцены и до конца - с неё и чистим.
+         Кнопка одной сцены, поставленная поверх чужой цепочки, убирает только свою
+         сцену: остальное человек ещё не просил переделывать. */
+      if (root._startPart != null && root._chainPart === root._startPart) root._clearRun(root._startPart, 'end');
+      else if (root._startPart != null) root._clearRun(root._startPart);
+    },
     meta: () => ({ mode: cfg.mode, prompt: promptEl().value.trim(), sub: '' }),
     onDone: item => { addToLib(item); if (cfg.scenes && item.long && root._partDone) root._partDone(item); },
     /* панель предпросмотра собирает предмет сама (режим, промпт, размер) и не знает ни id файла,
@@ -4600,6 +4739,7 @@ export function makeRefMode(cfg) {
             else throw new Error('Все сцены уже сделаны. Чтобы переделать одну, нажмите «Переделать» в её карточке.');
           }
           if (!tst && !root._canGo(k)) throw new Error(`Сначала сделайте сцену ${k}: эта продолжает её конец. Или отметьте у сцены «Сменить план здесь».`);
+          root._startPart = k; root._startTest = tst || null;   // что именно сейчас пойдёт в расчёт - по этому и чистится показ
           fd.append('part', k); fd.append('run', root._run); if (root._q === 'draft' && !tst) fd.append('draft', '1'); fd.append('variant', String(all[k]._var || 0));
           if (tst) { fd.set('quality', tst.q); fd.delete('width'); fd.delete('height'); fd.append('test', '1'); }   // a size test: the scene alone, in the chosen size
           else {
@@ -4639,6 +4779,7 @@ export function makeRefMode(cfg) {
             const k0 = +(fd.get('part') || 0), pc = sCards[k0], pl = sPlans[k0];
             if (pc && pl) {
               const own = (pc._files || []).filter(Boolean).map(f => f.name);
+              const sw0 = String((pc._segWords || {}).words || '').trim();   // слова участка трека, услышанные «Сценами по треку»
               const shm = $$('.ref:not(.frame):not(.own)', $('.rm-imgs', root) || root).filter(r => r._file).length;
               noteMsg(`в модель, сцена ${k0 + 1}: ${(pl.text || '').length} симв. · фото сцены: ${own.join(', ') || 'нет'}`
                 + ((pl.borrowed || []).length ? ' · переехавшие: ' + pl.borrowed.map(b => '<Picture ' + b.tag + '> из сцены ' + b.n).join(', ') : '')
@@ -4647,7 +4788,9 @@ export function makeRefMode(cfg) {
                 + ' · ' + (k0 === 0 && !root._src ? 'первый план, ни от чего не продолжает'
                   : k0 === 0 ? 'продолжает выбранное видео'
                     : ((pc.querySelector('.sc-fresh') || {}).checked ? 'новый план, не продолжает' : 'продолжает клип сцены ' + k0))
-                + ` · ${$('input[type=range]', pc).value} с`);
+                + ` · ${$('input[type=range]', pc).value} с`
+                + ' · слова участка: ' + (sw0 ? String(sw0).length + ' симв. '
+                  + (root._scSing && root._scSing() ? 'НЕ в промпте (клип поёт, губы из вокала)' : 'уходят в промпт репликой <d>') : 'нет'));
             }
           } catch (e) { }
           /* The song's words only reach the model if they stand in the scene's text: the reference
@@ -4664,6 +4807,12 @@ export function makeRefMode(cfg) {
               const pl = sPlans[i]; if (!pl) return;
               const add = [], tags = [];
               const bs = c._baseFixed || 10 * (i + 1);
+              /* Слова СВОЕГО УЧАСТКА ТРЕКА. У фона ролика нет полки в сцене, поэтому раньше
+                 разобранные слова оставались только в чате Сценариста: на карточке их не было
+                 видно, и в модель не уходило ничего. Правила у них те же, что решает флаг
+                 «Читать слова песни»: поём - в текст не пишем (губы берутся из вокала участка),
+                 читаем - кладём репликой <d>. */
+              const g0 = c._segWords, w0 = String((g0 || {}).words || '').trim();
               (c._auds || []).forEach((f, j) => {
                 if (!f) return;
                 const words = agWordsFor(c, j); if (!words) return;
@@ -4673,6 +4822,10 @@ export function makeRefMode(cfg) {
                 if (sing && (pl.text || '').toLowerCase().indexOf(probe) < 0) silent++;
                 tags.push('<Audio ' + (bs + j) + '>');
               });
+              if (w0 && (pl.text || '').toLowerCase().indexOf(w0.slice(0, 24).toLowerCase()) < 0) {
+                if (sing) silent++;
+                else add.push('<d>[' + (g0.lang || 'язык аудио') + '] ' + w0 + '</d>');
+              }
               if (add.length || tags.length) {
                 /* Order matters, and getting it wrong destroyed the lyric: the music field reaches to
                    the end of its line, so writing the sung line onto that same line made the rewrite

@@ -120,7 +120,10 @@ export function previewPanel(el, st, opts) {
     liveVid.pause(); liveVid.removeAttribute('src'); liveVid.load();   // скрытое зацикленное видео иначе продолжает декодироваться
     pbox.hidden = true;
     [live, hud, liveImg, liveVid, result, wait].forEach(x => x.hidden = true);
-    result.pause(); result.removeAttribute('src'); delete result.dataset.dragid; el._done = null; rmBtn.hidden = true;
+    result.pause(); result.removeAttribute('src'); result.load(); delete result.dataset.dragid; el._done = null; rmBtn.hidden = true;
+    /* Снять адрес мало: Chromium продолжает показывать уже собранный кадр, и после
+       «Очистить всё» в окне стоял прежний ролик - человек читал это как «кнопка не сработала».
+       Элемент надо перезагрузить пустым, как это делает проигрыватель ленты сцен. */
     $('.res', frame).hidden = false; frame.classList.remove('done');
   }
   // «Очистить» in the section must empty this preview too, not only the fields
@@ -195,6 +198,10 @@ export function previewPanel(el, st, opts) {
     }
     qAdd(res.prompt_id, meta.mode, meta.prompt);
     resetFrame();
+    /* Задание принято - раздел может убрать показ того, что он сейчас делает заново.
+       Именно здесь, а не до отправки: отказ сервера или окно про пустые места ничего
+       не стирают, человек теряет готовое видео даром. */
+    if (opts.onStarted) { try { opts.onStarted(); } catch (e) { } }
     run = { real: true, id: res.prompt_id, t0: performance.now(), lastEv: performance.now(), stage: 'queued' };
     const tgt = opts.target();
     if (tgt) { liveImg.src = tgt.src; liveImg.classList.add('dim'); liveImg.hidden = false; }
