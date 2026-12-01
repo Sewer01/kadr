@@ -884,10 +884,13 @@ body.dropping::after{content:'Отпустите — программа разл
 
 .stop i{width:12px;height:12px;border-radius:3px;background:var(--accent)}
 
-/* Блок кнопок запуска в правой панели студий: сверху главная (переделка всех сцен или
-   «Сгенерировать»), сразу под ней постоянная «Остановить генерацию». Height задан слотам,
-   а не тексту кнопки: не нужная в этом режиме кнопка остаётся пустым слотом (visibility),
-   поэтому высота блока не меняется от выбранного режима и панель ничего не сдвигает. */
+/* Блок кнопок запуска в правой панели студий. Над ним - строка выбранного режима, в самом
+   блоке порядок один и тот же при обоих режимах: главная кнопка, «Сделать сцену N»,
+   постоянная «Остановить генерацию», «Отправить в монтаж». Высота задана слотам, а не
+   тексту кнопки: не нужная в этом режиме кнопка остаётся пустым слотом (visibility), а
+   строка режима всегда одна строка, поэтому при смене режима верх панели не ездит. */
+.lm-memo{margin:14px 0 8px;font-size:13px;font-weight:700;text-align:center;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lm-memo+.runbox{margin-top:0}
 .runbox{display:flex;flex-direction:column;gap:8px;margin:14px 0 8px}
 .runbox>*{min-height:46px}
 .lm-plate{display:flex;flex-direction:column;gap:8px;margin-top:12px}

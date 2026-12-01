@@ -145,6 +145,16 @@
 
 .tl-player .hint{padding:22px 14px;text-align:center}
 
+/* Ряд под лентой сцен: «Очистить сцену», «Очистить все сцены» и флаг «Зациклить видео».
+   Общие align-items:center и зазор слева у флага: центр чекбокса, его подписи и кнопок
+   на одной линии, флаг отодвинут от «Очистить все сцены», а сверху ряд отстоит от строки
+   подсказки. На узкой колонке ряд переносится целыми предметами (flex-wrap), поэтому
+   ничего не вылезает за карточку и не наползает на подсказку. */
+.lm-clearrow{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:6px 0 10px}
+.lm-clearrow>*{margin:0}
+.lm-vloop{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;line-height:1.2;cursor:pointer}
+.lm-vloop input{flex:none;width:14px;height:14px;margin:0}
+
 .lm-scenes .sc:not(.sel){display:none}
 
 .lm-howb{flex:none;margin-left:auto}

@@ -1520,8 +1520,8 @@ export function makeRefMode(cfg) {
       <div class="hint lm-mode-hint" style="margin-bottom:10px"></div>
       <div class="seg lm-base" style="margin-bottom:6px"><button type="button" data-b="own" class="on" title="Новые сцены - считать всё с нуля по вашим описаниям">Новые сцены</button><button type="button" data-b="cont" title="Продолжить своё видео - берём конец вашего файла, и сцена идёт дальше от него">Продолжить видео</button></div>
       <div class="hint lm-base-hint" style="margin-bottom:10px"></div>
-      <button class="btn pri lm-chain" type="button" style="margin-bottom:12px;width:100%;padding:12px" title="Сцены считаются одна за другой сами: следующая запускается, когда предыдущая готова. Можно оставить компьютер на ночь: каждая сцена сохраняется в Библиотеку отдельным клипом.">Сделать все сцены</button>
-      <button class="btn pri lm-final" type="button" hidden style="margin-bottom:12px;width:100%;padding:12px" title="Все сцены считаются заново с теми же текстами и тем же seed, но на 8 шагах: детали станут лучше. Один в один они не будут."> Всё готово? Сделать всё в хорошем качестве</button>
+      <button class="btn pri lm-chain" type="button" style="width:100%;padding:12px" title="Сцены считаются одна за другой сами: следующая запускается, когда предыдущая готова. Можно оставить компьютер на ночь: каждая сцена сохраняется в Библиотеку отдельным клипом.">Сделать все сцены</button>
+      <button class="btn pri lm-final" type="button" hidden style="width:100%;padding:12px" title="Все сцены считаются заново с теми же текстами и тем же seed, но на 8 шагах: детали станут лучше. Один в один они не будут."> Всё готово? Сделать всё в хорошем качестве</button>
       <div class="note lm-src" hidden style="margin-bottom:10px"><span><b>Продолжаем готовое видео:</b> <span class="lm-srcname"></span>. Первая сцена продолжит его конец, как будто это была прошлая сцена.</span> <button class="btn lm-srcx" type="button" style="padding:2px 9px;margin-left:8px">Убрать</button></div>
       <button class="btn" type="button" id="lmAdd" style="margin-top:10px">+ Добавить сцену</button>
       <div class="lm-srcpick" hidden>
@@ -4343,29 +4343,38 @@ export function makeRefMode(cfg) {
        /* У клипа своего видео нет: ряд «Новые сцены / Продолжить видео» гасит общий выключатель
           cfg.baseVideo (он же вешает .no-base на строку), а здесь добираем то, что осталось. */
        if (cfg.clipScenes) { const bh = $('.lm-base-hint', root), srcN2 = $('.lm-src', root); if (bh) bh.hidden = true; if (srcN2) srcN2.hidden = true; }
-      /* Правая панель - постоянная, порядок не ездит: сверху кнопки запуска («Сделать все
-         сцены» там, где сцены, и «Сгенерировать» везде), сразу под ними «Остановить
-         генерацию» - она стоит всегда, а не появляется, и просто не активна, когда
-         останавливать нечего. Ниже - строка выбранного режима, остальные кнопки и уже под
-         ними состояния (прогресс, «Прошло…», «Всё идёт…»). Скрытая «Сделать все сцены» не
-         схлопывает блок, а остаётся на своём месте пустым слотом: иначе при смене режима
-         всё под кнопками прыгает. */
+      /* Правая панель студий сцен - постоянная, сверху вниз один порядок для обоих режимов:
+         строка выбранного режима («Черновик · по частям»), главная кнопка пуска («Сделать
+         все сцены» в «по частях», «Сгенерировать видеоролик» в «весь ролик»), «Сделать
+         сцену N», «Остановить генерацию» - она стоит всегда, не исчезает, а без работы
+         просто не активна и серая, - и «Отправить в монтаж». Кнопки, которой нет в этом
+         режиме, слот той же высоты (visibility), а строка режима не переносится: поэтому
+         при смене режима верхние блоки не ездят. Под блоком запуска - остальное: плашка
+         «Сделать всё в хорошем качестве», прогресс, «Прошло…», «Всё идёт…». */
       const bar = $('.rm-preview', root);
       if (bar) {
         const memo = document.createElement('div');
         memo.className = 'hint lm-memo';
-        memo.style.cssText = 'margin:14px 0 8px;font-size:13px;text-align:center;font-weight:700';
         const plate = document.createElement('div');
         plate.className = 'lm-plate';
         const chainB = $('.lm-chain', root), joinB = $('.tl-join', root), watchB = $('.tl-all', root);
         if (watchB) {
           watchB.textContent = 'Отправить в монтаж';
-          watchB.title = 'Все готовые сцены лягут в ленту «Монтажа»; сами вы туда не перелетаете - перейдите и склейте, когда захотите';
+          watchB.title = 'Все готовые сцены лягут в ленту «Монтажа», и вы сразу перейдёте туда: клейте, когда будет нужно';
           watchB.onclick = () => {
             const ids = $$('.sc', root).map(c => (c._dn[root._q] || {}).id).filter(id => id && byId(id) && !byId(id).missing);
             if (!ids.length) { toast('Пока нет готовых сцен'); return; }
-            window.montageLoad(ids);
-            toast('Сцены лежат в «Монтаже»: откройте его и склейте, когда будет нужно.');
+            /* Отправка и переход - одним шагом: «Монтаж» открывает общий переход приложения
+               (goTo), тем же способом, что и другие кнопки «перейти». Не отправилось -
+               остаёмся на месте и называем причину, а не уводим человека на пустую страницу. */
+            try {
+              if (typeof window.montageLoad !== 'function') throw new Error('страница «Монтаж» ещё не готова');
+              window.montageLoad(ids);
+            } catch (e) { toast('В монтаж не отправлено: ' + ((e && e.message) || e)); return; }
+            goTo('montage');
+            const arrived = (document.querySelector('.view.active') || {}).id === 'view-montage';
+            toast(arrived ? 'Готовые сцены лежат в «Монтаже»: нажмите «Склеить»'
+              : 'Сцены лежат в «Монтаже»: откройте его и склейте, когда будет нужно');
           };
         }
         // the combined "make all scenes AND send to Montage" button is gone: it only sent what was
@@ -4375,18 +4384,23 @@ export function makeRefMode(cfg) {
         [chainB, finB, goB, watchB].forEach(b => { if (b && !b.classList.contains('pri')) b.classList.add('btn', 'pri'); });
         const place = (host, list) => { if (host) list.filter(Boolean).forEach(b => host.appendChild(b)); };
         const slot = (b, on) => { if (!b) return; b.style.visibility = on ? '' : 'hidden'; b.disabled = !on; };
+        /* «Сделать всё в хорошем качестве» пришла из разметки схлопнутой (hidden): на display
+           none её слот высоты не держит. Снимаем hidden здесь, дальше ею правит только
+           refreshStates - через visibility, как остальными слотами. */
+        if (finB) { finB.hidden = false; finB.style.visibility = 'hidden'; finB.disabled = true; }
         root._memo = () => {
           const parts = root._mode !== 'all';
           const q = root._q === 'draft' ? 'Черновик' : 'Хорошее качество';
           memo.textContent = parts ? `${q} · по частям` : `${q} · весь ролик одним файлом`;
-          /* верхний слот - одна главная кнопка: «Сделать все сцены» в «по частях»,
-             «Сгенерировать видеоролик» в «весь ролик»; под ней постоянная «Остановить» */
-          place(runbox, [parts ? chainB : goB, stopB]);
-          place(plate, [finB, parts ? goB : chainB, watchB]);
-          slot(chainB, parts);   // в «весь ролик» она не нужна, но её слот держит высоту блока
+          /* первый слот - главная кнопка режима, второй - кнопка одной сцены: в «весь
+             ролик» кнопки «все сцены» нет, и на её месте остаётся пусто той же высоты */
+          place(runbox, (parts ? [chainB, goB] : [goB, chainB]).concat([stopB, watchB]));
+          place(plate, [finB]);
+          slot(chainB, parts);
           slot(goB, true);
         };
-        runbox.after(memo, plate);   // строка режима - сразу под блоком запуска, остальные кнопки - под ней
+        runbox.before(memo);   // строка выбранного режима - самая верхняя, над блоком запуска
+        runbox.after(plate);   // плашка и остальное - под блоком запуска
         root._memo();
       }
       // the order of the section, the same as everywhere else: media, text, settings
@@ -4460,7 +4474,6 @@ export function makeRefMode(cfg) {
          under the ribbon, in the same quiet style, so the two are read as one pair - and both ask. */
       const clrOne = document.createElement('button'); clrOne.type = 'button'; clrOne.className = 'btn mini lm-clearone';
       clrOne.textContent = 'Очистить сцену';
-      clrOne.style.cssText = 'margin:0 6px 10px 0';
       clrOne.title = 'Стирает текст, фото, песни и отметку о готовом клипе только выбранной сцены';
       clrOne.onclick = () => {
         const cards = $$('.sc', root), i = Math.max(0, Math.min(cards.length - 1, root._sel || 0)), c = cards[i];
@@ -4481,7 +4494,6 @@ export function makeRefMode(cfg) {
       };
       const clrSc = document.createElement('button'); clrSc.type = 'button'; clrSc.className = 'btn mini lm-clearscenes';
       clrSc.textContent = 'Очистить все сцены';
-      clrSc.style.cssText = 'margin:0 0 10px';
       clrSc.title = 'Стирает тексты всех сцен, их собственные фото и их готовые клипы на экране. Общие изображения героя и места остаются на месте; клипы, уже сохранённые в Библиотеку, не удаляются';
       clrSc.onclick = () => confirmBox('Очистить все сцены?',
         'Тексты всех сцен, их собственные фото и их готовые видео будут убраны, останется одна пустая сцена. Общие изображения и звук не трогаются; ролики, уже сохранённые в Библиотеку, останутся в ней.', 'Очистить', () => {
@@ -4501,10 +4513,12 @@ export function makeRefMode(cfg) {
         if (donorRow) donorRow.hidden = true; }
       /* Готовое видео сцены и ленты: крутить его по кругу или остановиться на последнем кадре.
          Флаг стоит в том же ряду, что кнопки очистки, справа от них, и помнится по разделу,
-         как соседние флаги. По умолчанию - цикл, чтобы привычное поведение не менялось. */
+         как соседние флаги. По умолчанию - цикл, чтобы привычное поведение не менялось.
+         Ряд - общий flex-контейнер (.lm-clearrow): у флага есть свой зазор слева, а центры
+         чекбокса, его подписи и кнопок ряда лежат на одной линии - ничего ни на какой ширине
+         панели не наползает ни на строку подсказки сверху, ни на соседние кнопки. */
       const vloopRow = document.createElement('label');
       vloopRow.className = 'lm-vloop';
-      vloopRow.style.cssText = 'display:inline-flex;gap:6px;align-items:center;margin:0 0 10px;font-size:12.5px;cursor:pointer';
       vloopRow.title = 'Выключено: готовое видео сцены проигрывается один раз и останавливается. Включено - идёт по кругу, как раньше';
       const vloopIn = document.createElement('input');
       vloopIn.type = 'checkbox';
@@ -4520,8 +4534,15 @@ export function makeRefMode(cfg) {
         root._applyVLoop();
       };
       vloopRow.append(vloopIn, document.createTextNode('Зациклить видео'));
+      /* Один ряд под лентой сцен: сначала «Очистить сцену», потом «Очистить все сцены»,
+         справа флаг «Зациклить видео». Ряд - flex с общим выравниванием по центру, поэтому
+         строка подсказки над ним остаётся отдельной строкой и при широкой, и при узкой
+         колонке: предметы ряда переносятся целиком, а не вляются друг в друга. */
+      const clrRow = document.createElement('div');
+      clrRow.className = 'lm-clearrow';
+      clrRow.append(clrOne, clrSc, vloopRow);
       const tlRow = ($('.tl', root) || {}).nextElementSibling || $('.tl', root);
-      if (tlRow) { tlRow.insertAdjacentElement('afterend', clrSc); clrSc.insertAdjacentElement('beforebegin', clrOne); clrSc.insertAdjacentElement('afterend', vloopRow); } else fin.after(clrSc, vloopRow);   // right under the scene chips: first this scene, then all
+      if (tlRow) tlRow.insertAdjacentElement('afterend', clrRow); else fin.after(clrRow);   // right under the scene chips: first this scene, then all
       queueMicrotask(() => root._applyVLoop());
       $('#lmAdd', root).hidden = true;   // the plus on the ribbon is the way to add a scene
       // the base choice and its file button were placed in the settings card above
