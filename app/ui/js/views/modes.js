@@ -4280,6 +4280,7 @@ export function makeRefMode(cfg) {
           all.forEach((c, i) => {
             const sp = spans[i];
             if (!sp || sp[1] <= sp[0] || c._wEd) return;
+            if (String(($('.sc-seg-ta', c) || {}).value || '').trim()) return;   // в поле уже есть слова (ручные или прежние) - не переслушиваем и не затираем, как в Киностудии
             if (!String(($('textarea', c) || {}).value || '').trim()) return;   // сцена не написана - слушать не для чего
             todo.push([c, i, sp]);
           });
@@ -4298,7 +4299,7 @@ export function makeRefMode(cfg) {
           for (const [c, i, sp] of todo) {
             /* Пока мы слушали другие куски, это поле могли поправить руками - и тогда
                правку не трогаем: список todo составлен раньше. */
-            if (c._wEd) continue;
+            if (c._wEd || String(($('.sc-seg-ta', c) || {}).value || '').trim()) continue;
             const b = Math.min(sp[1], buf.duration || sp[1]);
             const k = Math.round(sp[0] * 10) + '-' + Math.round(sp[1] * 10), cc = cache[k];
             if (cc && typeof cc.text === 'string') {   // этот кусок уже слушали: не переслушиваем
