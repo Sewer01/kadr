@@ -538,7 +538,7 @@ export function studioTagSet(root) {
    убрано. Это лечение ответа Сценариста, а не проверки запуска: окно «Движок не увидит эти
    ссылки» остаётся честным сигналом про настоящую дыру (файл убрали после ответа, номер
    уехал при переносе), а не напоминанием о выдуманном теге при каждой генерации. */
-export function stripSceneTags(root) {
+export function stripSceneTags(root, kinds) {
   if (!root || root._restoring) return [];
   const cards = $$('.sc', root);
   if (!cards.length) return [];
@@ -551,6 +551,9 @@ export function stripSceneTags(root) {
     const dead = [];
     const out = ta.value.replace(/<\s*(Picture|Audio|Video)\s*(\d+)\s*>/gi, (whole, kind, n) => {
       if (real.has((kind + ' ' + n).toLowerCase())) return whole;
+      /* kinds - срезать только нужный вид ссылок: убрали трек - режем звук, фото при этом
+         человек мог приложить позже, и его номер в тексте живёт. */
+      if (kinds && kinds.indexOf(kind.toLowerCase()) < 0) return whole;
       const tag = '<' + kind.charAt(0).toUpperCase() + kind.slice(1).toLowerCase() + ' ' + n + '>';
       if (dead.indexOf(tag) < 0) dead.push(tag);
       return '';

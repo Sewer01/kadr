@@ -6,7 +6,7 @@ import { goTo, onNav } from '../core/tabs.js';
 import { AudioRow, AudioTrimmer, VideoTrimmer, actx, wavSlice, setActx } from '../ui/audio.js';
 import { ASPECTS, QUALITY, QUALITY_ALL, loraForm, mountLoras, paramsCard, r32, resFor, seedForm, sizeForm, useSeed } from '../ui/params.js';
 import { previewPanel } from '../ui/preview.js';
-import { audioTokens, ownWords, scenarioResolvers, scenarioSheetResolvers, scenarioTagRow, scenarioWindow, sceneAudioPlan, studioTagSet } from '../ui/scenario.js';
+import { audioTokens, ownWords, scenarioResolvers, scenarioSheetResolvers, scenarioTagRow, scenarioWindow, sceneAudioPlan, stripSceneTags, studioTagSet } from '../ui/scenario.js';
 import { fitAspect, fitSlot, repeatRefs, resetSlot, wireDrop, wireSlotSwap } from '../ui/slots.js';
 import { AG, agAttachFile, agCarry, agCtx, agDraftOut, agGenerate, agGo, agMakeBtn, agPickTarget, agRefWarn, agScenesText, agStatus, agWords, agWordsFor, hGrip, hGripAfter, setChatAudio, showAudioBox, speechReady, WORDS_MAX, wordsCap, wordsIntoPrompt } from './agent.js';
 import { transcribeWav } from '../ui/mic.js';
@@ -4721,6 +4721,7 @@ export function makeRefMode(cfg) {
           const lp = $('.at-loop', mus);
           if (lp) lp.hidden = !f;
           keepMirror();
+          root._audCheck?.();   // фон ролика убрали - <Audio 1> не должен остаться в текстах сцен
         };
         const extra = $('.mus-extra', fw);
         const lp = document.createElement('label');
@@ -5187,6 +5188,20 @@ export function makeRefMode(cfg) {
     queueMicrotask(() => setSnd('none'));
   }
   const files = sel => $$(sel, root).filter(x => x._file);
+  /* Убрали файл звука - номер, который под ним стоял, уходит и из текстов сцен: висящий
+     <Audio 1> движок читает как указание на звук и сочиняет его там, где трека уже нет.
+     Режем ровно те номера, которые были живыми и умерли: напечатанный заранее тег до
+     загрузки трека не трогаем - человек ещё может его приложить. */
+  root._audInv = () => Array.from(studioTagSet(root)).filter(t => t.indexOf('audio ') === 0).sort().join(',');
+  root._audCheck = () => {
+    const now = root._audInv(), was = root._audWas == null ? now : root._audWas, list = now.split(',');
+    root._audWas = now;
+    if (!was.split(',').filter(t => t && list.indexOf(t) < 0).length) return;
+    const gone = stripSceneTags(root, ['audio']);
+    if (!gone.length) return;
+    toast('Из текстов сцен убраны ссылки на удалённый звук: ' + gone.map(g => 'сцена ' + g.n + ' - ' + g.tags.join(', ')).join('; ')
+      + '. Вернёте файл - тег можно вернуть руками или плашкой из ряда «Аудио».');
+  };
   function changed() {
     const slots = $$('.ref', imgsEl), imgs = slots.filter(r => r._file);
     slots.forEach((r, i) => {
@@ -5197,6 +5212,7 @@ export function makeRefMode(cfg) {
     const nv = vidsEl ? files('.rm-vids .slot').length : 0, na = files('.rm-auds .slot').length;
     const total = imgs.length + nv + na;
     $('.rm-count', root).textContent = `${total} / 12`;
+    root._audCheck?.();   // ряд «Аудио» изменился: мёртвые теги звука уходят из текстов сцен
     if (cfg.scenes && root._save && !root._restoring) root._save();
     $('.rm-count', root).style.color = total > 12 ? 'var(--pink)' : '';
     // плашки только для загруженных файлов: фото нет - ряда тегов нет вовсе
@@ -5402,7 +5418,10 @@ export function makeRefMode(cfg) {
           /* Полка одной сцены - общая для ленты: текст сцены может назвать фото или песню другой
              сцены, и тогда файл копируется в отправку этой сцены (на полке он не двигается). */
           const commonFilled = $$('.ref', imgsEl).filter(r => r._file).length + (root._srcFrameFile ? 1 : 0);
-          const sPlans = sCards.map((c, i) => sceneAudioPlan(c, root._fauds || [], 10 * (i + 1),
+          const sPlans = sCards.map((c, i) => sceneAudioPlan(c, (root._filmFiles ? root._filmFiles() : null)
+            // фон ролика живёт в своём ряду: в _fauds его места нет (там null на нулевой позиции),
+            // и без чтения ряда план считал бы <Audio 1> висящим даже при загруженном треке
+            || (root._faudRow && root._faudRow.files) || root._fauds || [], 10 * (i + 1),
             sCards.map((cc, j) => ({ base: 10 * (j + 1), files: cc._files || [], auds: cc._auds || [], n: j + 1 })).filter((p, j) => j !== i),
             Math.max(0, 9 - commonFilled)));
           /* Фото, которое ТЕКСТ сцены не зовёт, движок не применяет как героя: картинка лежит в
