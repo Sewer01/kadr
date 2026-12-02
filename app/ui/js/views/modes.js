@@ -913,7 +913,7 @@ export function makeRefMode(cfg) {
           const dt = new DataTransfer(); dt.items.add(f); input.files = dt.files; input.dispatchEvent(new Event('change'));
         });
       input.onchange = () => {
-        const f = input.files[0]; if (!f) return;
+        const f = input.files[0]; if (!f) { clear(); return; }   // файла нет - значит его убрали
         s._file = f; s.classList.add('filled'); $('span', s).textContent = accept.startsWith('video') ? '. Видео загружено' : f.name;
         const media = document.createElement(accept.startsWith('video') ? 'video' : 'audio');
         media.preload = 'auto'; media.muted = true; media.src = URL.createObjectURL(f);
@@ -943,7 +943,14 @@ export function makeRefMode(cfg) {
         };
         changed();
       };
-      $('.x', s).onclick = e => { e.preventDefault(); e.stopPropagation(); const mh = (el._hint || el.parentElement.querySelector('.media-hint')); if (mh && mh._t0) { mh.textContent = mh._t0; mh.style.color = ''; } s.classList.remove('bad', 'vthumb', 'wide'); s.style.backgroundImage = ''; s.style.aspectRatio = ''; s._file = null; s._dur = 0; input.value = ''; s.classList.remove('filled'); $('span', s).textContent = `${label} ${i + 1}`; $('small', s).textContent = ''; changed(); };
+      /* Пустой выбор файла - это тоже действие, а не ничто. В студиях сцен ряд «Аудио» скрыт
+         и служит зеркалом фона ролика: когда фон убирают кнопке ряда, зеркалу приходится
+         прислать пустой выбор. Раньше он молча отбрасывался, и в скрытом слоте продолжал
+         жить удалённый трек: плашка <Audio 1> под «Сценарием» не гасла, имя фона висело в
+         шапке карточки (она читает трек отсюда), тег оставался в текстах сцен, а удалённый
+         файл всё равно уезжал в расчёт клипа. */
+      const clear = () => { const mh = (el._hint || el.parentElement.querySelector('.media-hint')); if (mh && mh._t0) { mh.textContent = mh._t0; mh.style.color = ''; } s.classList.remove('bad', 'vthumb', 'wide'); s.style.backgroundImage = ''; s.style.aspectRatio = ''; s._file = null; s._dur = 0; input.value = ''; s.classList.remove('filled'); $('span', s).textContent = `${label} ${i + 1}`; $('small', s).textContent = ''; changed(); };
+      $('.x', s).onclick = e => { e.preventDefault(); e.stopPropagation(); clear(); };
     }
   };
   if (vidsEl) mkSlots(vidsEl, cfg.swap ? 1 : 3, 'video/*', ICON_VID, 'Видео');
@@ -4698,6 +4705,10 @@ export function makeRefMode(cfg) {
             else i2.files = new DataTransfer().files;
             i2.dispatchEvent(new Event('change', { bubbles: true }));
           } catch (e) { }
+          // зеркало погасло только что: имя фона в шапке карточки читает трек оттуда,
+          // поэтому перерисовывать шапку надо после зеркала, а не до него
+          try { musFoldSync(); } catch (e) { }
+          root._audCheck?.();
         };
         const chipRow = () => $('.rm-tokens', root);
         const syncFilm = () => {
