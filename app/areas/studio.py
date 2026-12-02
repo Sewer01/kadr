@@ -457,6 +457,14 @@ class StudioMixin:
                         aloras.append((name, v))
                 aloras += self.custom_loras("action")
                 faithful = bool(s.get("faithful")) and form.get("faithful") != "0"
+                # Точная схема держать звуковой поток не умеет: в ней роль звука модель сочиняет сама
+                # (`action_part_graph`, маска звукового потока нода отвергает). Со 2-й сцены и без того
+                # идёт обычная схема, поэтому и 1-ю сцену со звуком из файла ведём ею: иначе под фон
+                # персонаж в 1-й сцене поёт отсебятину, а со 2-й - правильно.
+                faithful_k = faithful and k == 0 and not audio
+                if faithful and k == 0 and audio:
+                    audio_notes.append("1-я сцена - обычная схема: точная не держит звук из файла, "
+                                       "под фон персонаж пел бы отсебятину")
                 usarp = min(6, max(1, int(form.get("usarp") or 2)))   # sharpness of the second pass (2D upscaler)
                 plan_a = wf.long_plan([sc[1] for sc in scenes], fresh=fresh)   # where this scene sits on the track
                 audio_at = round(max(0.0, (plan_a[k]["acc_before"] - plan_a[k]["ov"]) / wf.FPS), 3) if audio else 0.0
@@ -466,9 +474,9 @@ class StudioMixin:
                                                      bed_db=bed_db, bed_file=bed_file,
                                                      notes=audio_notes,
                                                      preview=await self.preview_opts(), state=state, fresh=fresh,
-                                                     faithful=faithful and k == 0, usarp=usarp,
+                                                     faithful=faithful_k, usarp=usarp,
                 ltxv=await self.has_node("LTXVSetVideoLatentNoiseMasks"))
-                if faithful and s.get("refiner_def"):
+                if faithful_k and s.get("refiner_def"):
                     # the refiner's input names come from the installed node; values as in the original workflow
                     for nid, node in graph.items():
                         if node.get("class_type") == "H3SigmaRefiner":
