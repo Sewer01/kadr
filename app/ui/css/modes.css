@@ -652,7 +652,8 @@
 .card.fold.collapsed>.card-h .mus-fold{display:inline-block}
 /* Кнопка «фон уходит в модель или нет» - тоже в шапке карточки «Аудио», сразу после заголовка.
    Включённая выглядит как все включённые кнопки программы (.btn.on: контур и мягкая заливка
-   акцентом), выключенная - залита красным: «в расчёт не идёт» должно читаться с одного взгляда,
-   в том числе когда карточка свёрнута. max-width у плашки имени уже оставляет ей место. */
+   акцентом), выключенная - красные буквы при обычном фоне и рамке: «в расчёт не идёт» должно
+   читаться с одного взгляда, в том числе когда карточка свёрнута. max-width у плашки имени уже
+   оставляет ей место. */
 .card-h h3 .mus-bed{flex:none;font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;white-space:nowrap}
-.mus-bed.mus-bed-off,.mus-bed.mus-bed-off:hover{border-color:rgba(var(--accent-rgb),.9);background:rgba(var(--accent-rgb),.9);color:#fff}
+.mus-bed.mus-bed-off,.mus-bed.mus-bed-off:hover{color:#f0435f}
