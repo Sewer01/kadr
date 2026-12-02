@@ -5581,6 +5581,8 @@ export function makeRefMode(cfg) {
             if (plan.borrowed && plan.borrowed.length) warn('Сцена ' + (i + 1) + ': ' + plan.borrowed.map(b => '<Picture ' + b.tag + '> - фото сцены ' + b.n).join(', ') + ' - поедет в эту сцену, на полке оно не двигается');
             if (plan.lostPics && plan.lostPics.length) warn('Сцена ' + (i + 1) + ': под тегами ' + plan.lostPics.map(t => '<Picture ' + t + '>').join(', ')
               + ' нет фото ни в этой, ни в других сценах - они убраны из текста, чтобы модель не рисовала наугад');
+            if (plan.lostAud && plan.lostAud.length) warn('Сцена ' + (i + 1) + ': под тегами ' + plan.lostAud.map(t => '<Audio ' + t + '>').join(', ')
+              + ' нет ни своего аудио, ни фона ролика - теги убраны из текста, чтобы модель не сочиняла звук на их месте. Трек лежит в ряду «Аудио» (или его убрали кнопкой «Фон выкл»)');
             if (plan.dropped && plan.dropped.length) warn('Сцена ' + (i + 1) + ': модель слушает три аудио, поэтому ' + plan.dropped.map(t => '<Audio ' + t + '>').join(', ') + ' в этот раз не пойдёт - уберите лишний тег или замените его');
           }); fd.append('start', $('.lm-start', root).value || '0'); if (root._loop !== false) fd.append('music_loop', '1'); if (root._adur) fd.append('audio_dur', String(Math.round(root._adur * 1000) / 1000)); fd.append('vocals', vocWish === null ? (root._snd === 'own' && $('.lm-vocals', root).checked ? '1' : '0') : (vocWish ? '1' : '0')); if (cfg.mode === 'clipsc' && (vocWish === null ? !!(root._scHold && root._scHold()) : vocWish)) fd.append('sc_sing', '1'); fd.append('bed_db', $('.lm-beddb', root).value); fd.append('bed_norm', $('.lm-bednorm', root).checked ? '1' : '0'); if (cfg.mode === 'actionsc') loraForm(S, fd); }
         else loraForm(S, fd);

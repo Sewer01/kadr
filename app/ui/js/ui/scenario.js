@@ -589,10 +589,18 @@ export function sceneAudioPlan(c, film, bs, pool, room) {
   const picked = [];
   seen.forEach(t => { if (byTag.has(t) && picked.indexOf(t) < 0 && picked.length < 3) picked.push(t); });
   const left = [];
+  /* Под номером звука должен лежать файл: фон ролика (его номера 1..3 ряда «Аудио») или своё
+     аудио сцены. Раньше тег без файла ОСТАВАЛСЯ в тексте: убрали трек - а <Audio 1> уезжал в
+     модель, и она сочиняла звук там, где человек трек убрал. Фото так не поступает: мёртвый
+     номер вычёркивается и называется в отчёте. Теперь и звук - теми же словами. */
+  const live = new Set(byTag.keys());
+  (film || []).forEach((f, j) => { if (f) live.add(1 + j); });
+  const lostA = [];
   let text = raw.replace(/<Audio\s*(\d+)>/g, (whole, t) => {
     const k = picked.indexOf(+t);
     if (k >= 0) return '<Audio ' + (bs + k) + '>';
     if (byTag.has(+t)) { left.push(+t); return ''; }   // the fourth and further: the quota is three, the tag goes
+    if (!live.has(+t)) { lostA.push(+t); return ''; }   // файла под номером нет (фон удалён): модель не должна угадывать звук
     return whole;                              // a number typed by hand with no file behind it stays
   });
   const slots = (c && c._files) || [];
@@ -643,10 +651,11 @@ export function sceneAudioPlan(c, film, bs, pool, room) {
   try { c._tagNames = Object.assign({}, was, names); } catch (e) { }   // помним, чьё фото пряталось под номером
   const dropped = left.filter((v, i) => left.indexOf(v) === i);
   const lostPics = lostP.filter((v, i) => lostP.indexOf(v) === i);
+  const lostAud = lostA.filter((v, i) => lostA.indexOf(v) === i);
   const tidy = s => s.replace(/ {2,}/g, ' ').replace(/\s+([,.;!?])/g, '$1').trim();
   const out = tidy(text);
-  if (!picked.length) return { files: (c._auds || []).slice(0, 3), text: out, rewritten: out !== raw.trim(), dropped: [], lostPics: lostPics, borrow: borrow, borrowed: borrowed };
-  return { files: picked.map(t => byTag.get(t)), text: out, rewritten: out !== raw.trim(), dropped: dropped, lostPics: lostPics, borrow: borrow, borrowed: borrowed };
+  if (!picked.length) return { files: (c._auds || []).slice(0, 3), text: out, rewritten: out !== raw.trim(), dropped: [], lostPics: lostPics, lostAud: lostAud, borrow: borrow, borrowed: borrowed };
+  return { files: picked.map(t => byTag.get(t)), text: out, rewritten: out !== raw.trim(), dropped: dropped, lostPics: lostPics, lostAud: lostAud, borrow: borrow, borrowed: borrowed };
 }
 
 /* Отчёт сценариста о референсах: последним в блоке он пишет «REFS:» и строки
