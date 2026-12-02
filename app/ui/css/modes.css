@@ -64,6 +64,12 @@
 .sc-seg{margin-top:6px}
 .sc-seg textarea{width:100%;margin-top:4px;font-size:12.5px;line-height:1.4;field-sizing:fixed;height:calc(2.8em + 10px);min-height:0;overflow-y:auto;resize:vertical}
 .sc-seg[hidden]{display:none}
+/* Флаг самой сцены «Слова <Audio 1> этой сцены, только для информации» под полем слов:
+   тот же вид, что у соседнего флага карточки («Сменить план здесь»), и короткая честная
+   строка о том, уйдут ли слова этой сцены в модель или останутся только для информации. */
+.sc-seg-wi{display:flex;gap:6px;align-items:flex-start;margin-top:7px;font-size:12.5px;line-height:1.35;cursor:pointer}
+.sc-seg-wi input{flex:none;margin:2px 0 0}
+.sc-seg-wi-st{margin-top:3px;font-size:12px;line-height:1.45}
 
 .sc-sec{flex:0 0 auto;min-width:40px;font-size:13.5px;font-weight:700;color:var(--text);white-space:nowrap}
 

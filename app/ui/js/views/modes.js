@@ -1532,16 +1532,54 @@ export function makeRefMode(cfg) {
   /* Слова, которые сцена поёт: их слышит распознавание аудио сцены, человек может вписать
      сам. Если их нет в тексте сцены, модель получает их отдельной строкой, иначе губы
      попадают в неизвестно что. */
-  const singWords = c => ((c._audWords || []).map(x => String(x || '').trim()).filter(Boolean).join(' ')
+  const singWords = (c, fieldToo) => ((c._audWords || []).map(x => String(x || '').trim()).filter(Boolean).join(' ')
     || (c._auds || []).map((f, j) => f ? String(agWordsFor(c, j) || '').trim() : '').filter(Boolean).join(' ')
     /* В клипе у сцены нет своего аудио - её песня это кусок общего фона. Его слова слышит
-       «Сцены по треку»; без них сцена пела бы неизвестно что, и подсказка под меткой врала. */
-    || String((c._segWords || {}).words || '').trim());
+       «Сцены по треку»; без них сцена пела бы неизвестно что, и подсказка под меткой врала.
+       Слова ПОЛЯ сцены добавляем только когда им можно идти в модель (fieldToo не false):
+       при включённом флаге сцены «только для информации» цитировать их в промпте нельзя. */
+    || (fieldToo === false ? '' : String((c._segWords || {}).words || '').trim()));
+  /* Флаг САМОЙ СЦЕНЫ «Слова <Audio 1> этой сцены, только для информации».
+     ВКЛЮЧЁН (умолчание) - слова из поля в модель НЕ уходят, сцена поёт под аудио 1;
+     ВЫКЛЮЧЕН - слова уходят в модель репликой <d> (нынешний путь).
+     Умолчание - включён у новой сцены и у сцены старого проекта: записи нет = включён.
+     Флаг сцены важнее карточного флага, но только там, где он человеку доступен: при
+     выключенном карточном флаге поле слов скрыто и решение остаётся за карточкой. */
+  const wInfoOn = c => !c || c._wInfo !== false;
+  /* Аудио 1, под которое сцена может петь: свой файл в ряду фона, и фон не выключен
+     кнопкой в шапке карточки «Аудио». Без него прижимать голос нечего. */
+  const aud1Live = () => root._snd === 'own' && !(root._bedOn && !root._bedOn())
+    && ($$('.rm-auds .slot', root).some(s => !!s._file) || !!(root._faudRow && root._faudRow.files[0]));
+  /* Единственный источник правды про слова этой сцены: по нему пишет и подпись под
+     чекбоксом, и журнал пуска, и сборка промпта - иначе подпись обещала бы одно, а в
+     FormData легло другое. hold === null значит «решает карточный флаг». */
+  const wPlan = c => {
+    const card = !!(root._scSing && root._scSing());   // карточный флаг: поле слов на карточке видно
+    const info = wInfoOn(c);
+    const live = aud1Live();
+    const perScene = root._mode === 'parts';           // прижатие на ОДНУ сцену возможно только в «По частях»
+    /* hold === null - прижатие не трогает сцену, решает карточка. В «Весь ролик» поле
+       vocals одно на весь запрос, поэтому сцена там им не распоряжается. */
+    return { card, info, live, perScene, send: card && !info,
+      hold: card && perScene ? (info && live) : null };
+  };
+  /* Строка, которая честно говорит, что случится с этой сценой. Её читает карточка и её
+     же печатает журнал пуска. */
+  const wPlanText = pl => !pl.card ? ''
+    : (pl.info
+      ? 'слова из поля в модель НЕ уходят - сцена поёт под аудио 1'
+      : 'слова из поля уходят в модель репликой <d>')
+      + (!pl.live ? ' · аудио 1 в запрос не едет, прижимать голос не к чему'
+        : !pl.perScene ? ' · прижатие голоса на одну сцену работает в режиме «По частям»; сейчас «Весь ролик» - прижатие общее и решает флаг в «Сценарии»'
+          : pl.info ? ' · голос трека прижимается' : ' · прижатие голоса трека для этой сцены не ставится');
+  /* Подпись под полем слов зависит от режима пуска, карточного флага и от того, едет ли
+     аудио 1: перевешаем её на каждой такой перемене, иначе она начнёт врать. */
+  root._wRepaint = () => { try { $$('.sc', root).forEach(cc => cc._paintSegWords && cc._paintSegWords()); } catch (e) { } };
   const tagTxt = (c, txt) => {
     if (!txt || !c._tags || !c._tags.size) return txt;
     const line = SC_TAGS.filter(t => tagOn(c, t.id)).map(t => SC_TAG_TXT[t.id]).join(' ');
     if (!line) return txt;
-    const w = singWords(c);
+    const w = singWords(c, wPlan(c).send);
     const known = w && txt.toLowerCase().indexOf(w.slice(0, 24).toLowerCase()) >= 0;
     /* Слова в модель идут только когда в «Сценарии» включён флаг «Персонаж поёт
        написанные слова» (см. блок пуска: они ложатся репликой из поля сцены). Выключен -
@@ -2068,6 +2106,7 @@ export function makeRefMode(cfg) {
         files: (c._files || []).slice(), auds: (c._auds || []).slice(), src: (c._audSrc || []).slice(),
         sel: (c._audSel || []).slice(), dur: (c._audDur || []).slice(), fresh: !!$('.sc-fresh', c)?.checked,
         base: c._baseFixed || 0, words: (c._audWords || []).slice(), tags: [...(c._tags || [])], touched: !!c._tagsTouched,
+        winfo: c._wInfo !== false,   // флаг «слова только для информации» не должен теряться при раскладке ответа
         prompt: ($('textarea', c) || {}).value || "",
       }));
       /* Файл сцены живёт под её номером места: у второй сцены десятки от 20. Когда ответов
@@ -2167,6 +2206,11 @@ export function makeRefMode(cfg) {
       });
       cards.forEach((c, i) => {
         const k = take[i];
+        /* Флаг сцены «слова только для информации» - решение человека: едет вместе со
+           снимком её сцены (той же парой карточек, что файлы); без пары считается
+           включённым, как у новой сцены. */
+        c._wInfo = ((k || keep[i] || {}).winfo) !== false;
+        c._paintSegWords?.();
         if (!k) return;
         /* The rewritten text often forgets the media tags of the scene it came from: the agent
            answers beautifully and the song or the object disappears with the tag. Tags the draft
@@ -2372,7 +2416,8 @@ export function makeRefMode(cfg) {
     };
     baseSeg.onclick = e => { const b = e.target.closest('button'); if (b) setBase(b.dataset.b); };
     const setMode = v => { if (cfg.partsOnly) v = 'parts';   // this studio has one way to run: scene after scene
-      root._mode = v; $$('.lm-mode button', root).forEach(b => b.classList.toggle('on', b.dataset.m === v)); $('.lm-mode-hint', root).textContent = MODE_HINT[v]; refreshStates(); };
+      root._mode = v; $$('.lm-mode button', root).forEach(b => b.classList.toggle('on', b.dataset.m === v)); $('.lm-mode-hint', root).textContent = MODE_HINT[v]; refreshStates();
+      root._wRepaint && root._wRepaint(); };   // подпись под полем слов зависит от режима пуска
     $('.lm-mode', root).onclick = e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.m); };
     queueMicrotask(() => setMode('parts'));
     queueMicrotask(() => setBase('own'));
@@ -2399,6 +2444,7 @@ export function makeRefMode(cfg) {
           fw: { 1: (root._faudWords || [])[1] || '', 2: (root._faudWords || [])[2] || '' },   // слова общих образцов: их тоже помним
           scenes: $$('.sc', root).map(c => ({ prompt: $('textarea', c).value, sec: +$('input[type=range]', c).value, lng: !!c._longSec, fresh: !!$('.sc-fresh', c)?.checked, nimg: 9, var: c._var || 0, tags: [...(c._tags || [])], words: (c._audWords || []).slice(),
             sw: ((c._segWords && { a: +c._segWords.a || 0, b: +c._segWords.b || 0, lang: c._segWords.lang || '', words: c._segWords.words }) || null),   // слова своего участка трека: они видны на карточке
+            swi: c._wInfo !== false,   // флаг сцены «слова только для информации»: пишем всегда; в старом проекте его нет = включён
             base: c._baseFixed || 0,
             done: c._dn.final ? { sig: c._dn.final.sig, url: c._dn.final.url, id: c._dn.final.id, text: c._dn.final.text } : null,
             draftDone: c._dn.draft ? { sig: c._dn.draft.sig, url: c._dn.draft.url, id: c._dn.draft.id, text: c._dn.draft.text } : null })) };
@@ -2498,6 +2544,9 @@ export function makeRefMode(cfg) {
            перезапуска пела бы «неизвестно что», а поле под метками стояло бы пустым. */
         const sw = (p.scenes[i] || {}).sw;
         c._segWords = sw && String(sw.words || '').trim() ? { a: +sw.a || 0, b: +sw.b || 0, lang: sw.lang || '', heard: 'word', words: String(sw.words) } : null;
+        /* Флаг «слова только для информации» возвращается вместе со словами; проект,
+           сохранённый до него, трактуют как включённый флаг. */
+        c._wInfo = (p.scenes[i] || {}).swi !== false;
         c._paintSegWords?.();
       });
       $$('.sc', root).forEach((c, i) => {
@@ -2977,7 +3026,13 @@ export function makeRefMode(cfg) {
           const g0 = c._segWords;
           if (g0 && g0.heard === 'fail') { st.textContent = 'слов разобрать не удалось - сцена без слов'; return; }
           if (!tg.has('sing')) { st.textContent = ''; return; }
-          const hasWords = !!singWords(c) || /<\s*d\s*>/i.test(($('textarea', c) || {}).value || '');
+          /* Флаг сцены «только для информации»: слова в поле есть, но в модель они не
+             идут - сцена поёт аудио 1. Это надо сказать раньше всех жалоб на пустоту. */
+          const pl0 = wPlan(c);
+          if (pl0.card && pl0.info && String((g0 || {}).words || '').trim()) {
+            st.textContent = 'слова поля - только для информации: в модель не идут, сцена поёт под аудио 1'; return;
+          }
+          const hasWords = !!singWords(c, pl0.send) || /<\s*d\s*>/i.test(($('textarea', c) || {}).value || '');
           if (hasWords) { st.textContent = ''; return; }
           const hasAud = (c._auds || []).some(Boolean) || !!(root._filmFiles && root._filmFiles()[0]);
           /* Слов в тексте нет - ещё не беда: при выключенном флаге «Персонаж поёт
@@ -2998,13 +3053,28 @@ export function makeRefMode(cfg) {
           const mm0 = s => Math.floor((+s || 0) / 60) + ':' + String(Math.round((+s || 0) % 60)).padStart(2, '0');
           const wbox = document.createElement('div');
           wbox.className = 'sc-seg'; wbox.hidden = true;
+          /* Под полем слов - свой флаг сцены, тем же стилем, что соседний флаг карточки
+             («Сменить план здесь»). Он важнее карточного флага для ЭТОЙ сцены. */
           wbox.innerHTML = '<div class="hint sc-seg-l" style="font-size:12px;margin-top:6px"></div>'
-            + '<textarea class="sc-seg-ta" rows="2" placeholder="Впишите слова, которые поёт герой в этой сцене"></textarea>';
+            + '<textarea class="sc-seg-ta" rows="2" placeholder="Впишите слова, которые поёт герой в этой сцене"></textarea>'
+            + '<label class="sc-fl sc-seg-wi"><input type="checkbox" class="sc-seg-wi-cb" checked>'
+            + '<span>Слова &lt;Audio 1&gt; этой сцены, только для информации</span></label>'
+            + '<div class="hint sc-seg-wi-st"></div>';
           $('.sc-tags', c).after(wbox);
           const wlbl = $('.sc-seg-l', wbox);
           const wta = $('.sc-seg-ta', wbox);
+          const wic = $('.sc-seg-wi-cb', wbox), wilst = $('.sc-seg-wi-st', wbox);
+          /* Состояние сразу по флагу сцены: карточка могла вернуться из проекта с
+             выключенным флагом, а поле в момент восстановления ещё скрыто. */
+          wic.checked = wInfoOn(c);
+          $('.sc-seg-wi', wbox).title = 'Включено (так по умолчанию и в старых проектах): слова из этого поля в модель НЕ уходят, сцена поёт под аудио 1 - программа прижимает голос трека на время сцены. Выключено: слова из поля уходят в модель репликой <d>, и прижатие голоса для этой сцены не ставится. Флаг сцены важнее карточного флага («Персонаж поёт написанные слова» / «Рот открывается под <Audio 1>»); карточный флаг остаётся общим умолчанием: он решает, видно ли поле, и слушать ли слова. Прижатие голоса на одну сцену работает в режиме «По частям»: в «Весь ролик» оно одно на весь ролик.';
           // в студиях поле про голос из аудио 1, а не про песню: подпись поля говорит это же
           if (!cfg.clipScenes) wta.placeholder = 'Слова этой сцены из аудио 1 - программа слышит их сама, их можно поправить';
+          wic.onchange = () => {
+            c._wInfo = wic.checked;   // false = слова уходят в модель; undefined/true = только для информации
+            c._paintSegWords?.(); c._paintTags?.();
+            if (root._save && !root._restoring) root._save();
+          };
           wta.oninput = () => {
             c._segWords = Object.assign({ a: 0, b: 0, heard: 'man' }, c._segWords || {}, { words: wta.value });
             c._paintTags?.();
@@ -3021,13 +3091,19 @@ export function makeRefMode(cfg) {
             wbox.hidden = !sing;
             if (wbox.hidden) return;
             if (document.activeElement !== wta) wta.value = has ? String(g0.words || '') : '';
+            /* Флаг сцены и его честная строка: тот же wPlan читает сборка промпта и журнал,
+               поэтому подпись не может разойтись с FormData. */
+            wic.checked = wInfoOn(c);
+            wilst.textContent = 'сейчас: ' + wPlanText(wPlan(c));
+            const going = wPlan(c).send;
             const gA = g0 && g0.a != null ? g0.a : (g0 && g0.start) || 0, gB = g0 && g0.b != null ? g0.b : (g0 && g0.end) || 0;
             const seg = (g0 && (g0.a != null || g0.b != null))
               ? ' ' + (cfg.clipScenes ? 'участка трека ' : 'на ') + mm0(gA) + '–' + mm0(gB) + (g0.lang ? ' (' + g0.lang + ')' : '') : '';
             wlbl.textContent = (cfg.clipScenes ? 'Слова, которые поёт герой в этой сцене'
                                                : 'Слова из <Audio 1>, которые звучат в этой сцене') + seg + ' - '
               + (root._wordsBusy && !has ? 'слушаю этот кусок аудио…'
-                 : has ? 'правятся руками: в модель уходят репликой, герой говорит именно их'
+                 : has ? (going ? 'правятся руками: в модель уходят репликой, герой говорит именно их'
+                                : 'правятся руками: в модель НЕ уходят (флаг «только для информации» включён), сцена поёт аудио 1')
                    : (g0 && g0.heard === 'fail'
                      ? 'слов этого куска разобрать не удалось - впишите сами, если герой должен говорить'
                      : cfg.clipScenes
@@ -3488,6 +3564,7 @@ export function makeRefMode(cfg) {
         noteMsg(bedOn ? 'фон включён: фоновое аудио 1 снова уходит в модель'
           : 'фон выключен человеком: фоновое аудио 1 не уйдёт в модель, трек остаётся на месте и распознаётся');
         try { if (root._save && !root._restoring) root._save(); } catch (err) { }
+        root._wRepaint && root._wRepaint();   // с выключенным фоном аудио 1 в запрос не едет
       });
       root._bedOn = () => bedOn;
       bedPaint();
@@ -3813,7 +3890,7 @@ export function makeRefMode(cfg) {
             flagRow.className = 'sr-flags';
             const flagCap = document.createElement('div');
             flagCap.className = 'hint sr-flag-cap';
-            flagCap.textContent = 'Флаг «Рот открывается под <Audio 1>» включён - персонаж говорит или поёт голосом из аудио 1: модель держит его вокал и ведёт рот по вашему файлу, а музыка из файла играет в ролике фоном тише. Под рядом «В этой сцене:» появляется поле со словами: программа слушает их из аудио 1 на времени этой сцены, поле правится руками, и в модель слова идут репликой. Выключен флаг - поля нет, а звук сцены сочиняет модель, файл остаётся фоном. Без аудио 1 (файла нет или фон выключен кнопкой в шапке «Аудио») флаг ни на что не влияет.';
+            flagCap.textContent = 'Флаг «Рот открывается под <Audio 1>» включён - персонаж говорит или поёт голосом из аудио 1: модель держит его вокал и ведёт рот по вашему файлу, а музыка из файла играет в ролике фоном тише. Под рядом «В этой сцене:» появляется поле со словами: программа слушает их из аудио 1 на времени этой сцены, поле правится руками. Под полем - флаг самой сцены «Слова <Audio 1> этой сцены, только для информации»: по умолчанию он ВКЛЮЧЕН, слова из поля в модель не уходят, сцена поёт под аудио 1; выключите его на нужной сцене, чтобы её слова ушли в модель репликой. Выключен карточный флаг - поля нет, а звук сцены сочиняет модель, файл остаётся фоном. Без аудио 1 (файла нет или фон выключен кнопкой в шапке «Аудио») флаг ни на что не влияет.';
             btnRow.after(flagRow, flagCap);
             flagRow.append(vlab);
           }
@@ -3947,7 +4024,7 @@ export function makeRefMode(cfg) {
           rdBox.disabled = !on;
           rdLbl.classList.toggle('off', !on);
           sgLbl.title = on
-            ? 'Включено: модель поёт СЛОВА из поля текста песни на карточке сцены (поле видно только при этом флаге); вокал трека не держится'
+            ? 'Включено: под полем текста песни на карточке сцены появляется её собственный флаг «Слова <Audio 1> этой сцены, только для информации» (по умолчанию включён - слова в модель не идут, сцена поёт под аудио 1 и держит вокал трека). Выключите его на сцене - тогда её слова из поля уходят в модель репликой, и вокал трека в этой сцене не держится'
             : 'Выключено (так по умолчанию): модель поёт сама аудио 1 и держит его вокал; слов в промпте нет';
           rdLbl.title = !on
             ? 'Нижний флаг работает, только когда включён верхний «Персонаж поёт написанные слова»: слова нужны там, где модель поёт написанное'
@@ -3956,8 +4033,8 @@ export function makeRefMode(cfg) {
               : 'Выключено: поле текста песни сцены остаётся пустым, заполняйте сами');
           flagCap.textContent = on
             ? (read
-              ? 'Сейчас: герой поёт слова из поля на карточке сцены; распознанные слова участка кладутся в это поле'
-              : 'Сейчас: герой поёт слова из поля на карточке сцены; поле заполняйте сами')
+              ? 'Сейчас: распознанные слова участка кладутся в поле на карточке сцены; в модель они уходят только там, где на сцене выключен флаг «Слова <Audio 1> этой сцены, только для информации» (по умолчанию включён - сцена поёт аудио 1)'
+              : 'Сейчас: поле текста песни на карточке сцены заполняйте сами; в модель слова уходят только там, где на сцене выключен флаг «Слова <Audio 1> этой сцены, только для информации» (по умолчанию включён - сцена поёт аудио 1)')
             : 'Сейчас: герой поёт аудио 1 сам, вокал трека держится; слов в промпте нет';
           vocMirror();
           const lab = vocOf() && vocOf().closest('label');
@@ -5015,6 +5092,7 @@ export function makeRefMode(cfg) {
     const setSnd = v => {
       root._snd = v; $$('.lm-snd button', root).forEach(b => b.classList.toggle('on', b.dataset.s === v));
       setSndState(v); recount();
+      root._wRepaint && root._wRepaint();   // без своего аудио 1 прижатие голоса нечего обещать
     };
     $('.lm-snd', root).onclick = e => { const b = e.target.closest('button'); if (b) setSnd(b.dataset.s); };
     $('.lm-start', root).oninput = () => recount();
@@ -5312,27 +5390,34 @@ export function makeRefMode(cfg) {
                 + ` · ${$('input[type=range]', pc).value} с`
                 + ' · слова ' + (cfg.clipScenes ? 'участка:' : 'аудио 1:') + ' ' + (() => {
                     if (!sw0) return 'нет';
-                    /* Слова уходят в модель только из поля сцены и только когда включён верхний
-                       флаг: в клипе «Персонаж поёт написанные слова», в студиях «Рот открывается
-                       под <Audio 1>». Выключен - слова в промпт не идут. */
+                    /* Слова уходят в модель из поля сцены, когда включён карточный флаг
+                       («Персонаж поёт написанные слова» / «Рот открывается под <Audio 1>»)
+                       И выключен флаг самой сцены «Слова <Audio 1> этой сцены, только для
+                       информации». Тот же wPlan читает подпись под чекбоксом. */
                     const fl = cfg.clipScenes ? 'Персонаж поёт написанные слова' : 'Рот открывается под <Audio 1>';
-                    if (root._scSing && root._scSing()) return String(sw0).length + ' симв. из поля сцены уходят в промпт репликой <d> (флаг «' + fl + '» включён)';
-                    return String(sw0).length + ' симв. НЕ в промпте (флаг «' + fl + '» выключен - '
+                    const p0 = wPlan(pc);
+                    if (!p0.card) return String(sw0).length + ' симв. НЕ в промпте (карточный флаг «' + fl + '» выключен - '
                       + (cfg.clipScenes ? 'модель поёт аудио 1 и держит его вокал' : 'звук сцены сочиняет модель, файл остаётся фоном') + ')';
+                    if (p0.info) return String(sw0).length + ' симв. НЕ в промпте: на карточке сцены включён флаг «Слова <Audio 1> этой сцены, только для информации» - сцена поёт под аудио 1'
+                      + (p0.live && p0.perScene ? ', голос трека прижимается' : !p0.live ? ' (аудио 1 в запрос не едет)' : ' (прижатие общее: режим «Весь ролик»)');
+                    return String(sw0).length + ' симв. из поля сцены уходят в промпт репликой <d> (карточный флаг «' + fl + '» включён, флаг «только для информации» на сцене выключен)';
                   })());
             }
           } catch (e) { }
-          /* Слова песни уходят в модель ИЗ ПОЛЯ ТЕКСТА ПЕСНИ СЦЕНЫ и только когда в
-             карточке «Сценарий» включён верхний флаг «Персонаж поёт написанные слова»:
-             тогда поле становится репликой в промпте, и модель поёт именно эти слова.
-             Выключен - слов в промпте нет вовсе, а вокал аудио 1 держится, то есть
-             модель поёт трек сам. Ни Сценарист, ни программа слов в текст больше не
-             дописывают: распознавание остаётся, но его результат живёт в поле сцены. */
+          /* Слова песни уходят в модель ИЗ ПОЛЯ ТЕКСТА ПЕСНИ СЦЕНЫ, когда в карточке
+             «Сценарий» включён карточный флаг И на самой сцене выключен её флаг «Слова
+             <Audio 1> этой сцены, только для информации» (по умолчанию он включён и в
+             старых проектах - слова остаются только для информации). Не ушли - сцена
+             поёт аудио 1. Ни Сценарист, ни программа слов в текст больше не дописывают:
+             распознавание остаётся, но его результат живёт в поле сцены. */
           try {
-            const singWords = !!(root._scSing && root._scSing());   // верхний флаг карточки «Сценарий»
-            let silent = 0;
+            const cardSing = !!(root._scSing && root._scSing());   // карточный флаг карточки «Сценарий»
+            const pk1 = fd.get('part'), only = pk1 == null ? -1 : +pk1;   // «по частям» - одна сцена
+            const wlog = [];
+            let silent = 0, silentInfo = 0;
             sCards.forEach((c, i) => {
               const pl = sPlans[i]; if (!pl) return;
+              const p0 = wPlan(c);                     // та же правда, что стоит под чекбоксом сцены
               const add = [], tags = [];
               const bs = c._baseFixed || 10 * (i + 1);
               /* Слова СВОЕГО УЧАСТКА ТРЕКА лежат в поле сцены (их кладёт «Сцены по треку»
@@ -5344,14 +5429,27 @@ export function makeRefMode(cfg) {
                 const words = agWordsFor(c, j); if (!words) return;
                 const probe = words.slice(0, 24).toLowerCase();
                 const x = agWords(f, i + 1) || {};
-                if (singWords && (pl.text || '').toLowerCase().indexOf(probe) < 0) add.push('<d>[' + (x.lang || 'язык аудио') + '] ' + words + '</d>');
-                if (!singWords && (pl.text || '').toLowerCase().indexOf(probe) < 0) silent++;
+                if (cardSing && (pl.text || '').toLowerCase().indexOf(probe) < 0) add.push('<d>[' + (x.lang || 'язык аудио') + '] ' + words + '</d>');
+                if (!cardSing && (pl.text || '').toLowerCase().indexOf(probe) < 0) silent++;
                 tags.push('<Audio ' + (bs + j) + '>');
               });
               if (w0 && (pl.text || '').toLowerCase().indexOf(w0.slice(0, 24).toLowerCase()) < 0) {
-                if (!singWords) silent++;
+                if (!p0.send) { silent++; if (cardSing && p0.info) silentInfo++; }
                 else add.push('<d>[' + (g0.lang || 'язык аудио') + '] ' + w0 + '</d>');
               }
+              /* Честная строка в журнал по сцене этого пуска: слова те же, что под
+                 чекбоксом на карточке, и то же решение, что легло в FormData. */
+              if (only === i || only < 0) wlog.push('сцена ' + (i + 1) + ': ' + (w0
+                ? (p0.send
+                  ? 'слова уходят в модель репликой'
+                    + (p0.live && p0.perScene ? ' (прижатие голоса трека для этой сцены не ставится)'
+                      : !p0.live ? ' (аудио 1 в запрос не едет - прижимать нечего)'
+                        : ' (прижатие голоса на одну сцену работает в режиме «По частям»)')
+                  : 'слова только для информации - поёт под аудио 1'
+                    + (!p0.card ? ' · поля слов нет: карточный флаг выключен'
+                      : !p0.live ? ' · прижатие голоса не ставится: аудио 1 в запрос не едет'
+                        : !p0.perScene ? ' · прижатие голоса на одну сцену работает в режиме «По частям», сейчас оно общее для ролика' : ''))
+                : 'слов в поле нет - реплики нет' + (p0.card && p0.info ? ', сцена поёт под аудио 1' : '')));
               if (add.length || tags.length) {
                 /* Order matters, and getting it wrong destroyed the lyric: the music field reaches to
                    the end of its line, so writing the sung line onto that same line made the rewrite
@@ -5363,11 +5461,22 @@ export function makeRefMode(cfg) {
                   + ' легли в промпт репликой (' + add.join(' · ').slice(0, 70) + '…)');
               }
             });
-            if (silent) warn('Слова из полей сцен (' + silent + ' сцен) в промпт не положены - флаг «'
-              + (cfg.clipScenes ? 'Персонаж поёт написанные слова' : 'Рот открывается под <Audio 1>') + '» выключен, '
-              + (cfg.clipScenes ? 'модель поёт аудио 1 сама и держит его вокал'
-                                : 'звук сцены сочиняет модель, ваш файл остаётся фоном')
-              + '. Нужны свои слова - включите флаг и впишите их в поле на карточке сцены');
+            wlog.forEach(t => noteMsg(t));
+            if (silent) warn('Слова из полей сцен (' + silent + ' сцен) в промпт не положены'
+              + (silent === silentInfo
+                ? ': на карточках этих сцен включён флаг «Слова <Audio 1> этой сцены, только для информации» - сцены поют аудио 1'
+                : ': карточный флаг «' + (cfg.clipScenes ? 'Персонаж поёт написанные слова' : 'Рот открывается под <Audio 1>') + '» выключен (в клипе модель поёт аудио 1 сама и держит его вокал, в студиях звук сцены сочиняет модель, ваш файл остаётся фоном)')
+              + '. Нужны свои слова - выключите флаг «Слова <Audio 1> этой сцены, только для информации» на карточке сцены');
+          } catch (e) { }
+          /* Прижатие голоса аудио 1 (поле vocals) - ОДНО на весь запрос, а флаг сцены
+             «только для информации» живёт на карточке. В режиме «По частям» идёт одна
+             сцена - прижатие берём по её флагу; в «Весь ролик» прижатие на одну сцену
+             невозможно, и поле остаётся карточным (об этом же говорит подпись под
+             чекбоксом и строка в журнале пуска). */
+          let vocWish = null;
+          try {
+            const pkv = fd.get('part'), cc = pkv == null ? null : $$('.sc', root)[+pkv];
+            if (cc) { const p0 = wPlan(cc); if (p0.hold !== null) vocWish = p0.hold; }
           } catch (e) { }
           /* Метку сцены модель читает здесь, а не в sceneList: в модель уходит текст
              плана (с номерами мест и словами песни), а не то, что стоит на карточке. */
@@ -5383,7 +5492,7 @@ export function makeRefMode(cfg) {
             if (plan.lostPics && plan.lostPics.length) warn('Сцена ' + (i + 1) + ': под тегами ' + plan.lostPics.map(t => '<Picture ' + t + '>').join(', ')
               + ' нет фото ни в этой, ни в других сценах - они убраны из текста, чтобы модель не рисовала наугад');
             if (plan.dropped && plan.dropped.length) warn('Сцена ' + (i + 1) + ': модель слушает три аудио, поэтому ' + plan.dropped.map(t => '<Audio ' + t + '>').join(', ') + ' в этот раз не пойдёт - уберите лишний тег или замените его');
-          }); fd.append('start', $('.lm-start', root).value || '0'); if (root._loop !== false) fd.append('music_loop', '1'); if (root._adur) fd.append('audio_dur', String(Math.round(root._adur * 1000) / 1000)); fd.append('vocals', root._snd === 'own' && $('.lm-vocals', root).checked ? '1' : '0'); if (cfg.mode === 'clipsc' && root._scHold && root._scHold()) fd.append('sc_sing', '1'); fd.append('bed_db', $('.lm-beddb', root).value); fd.append('bed_norm', $('.lm-bednorm', root).checked ? '1' : '0'); if (cfg.mode === 'actionsc') loraForm(S, fd); }
+          }); fd.append('start', $('.lm-start', root).value || '0'); if (root._loop !== false) fd.append('music_loop', '1'); if (root._adur) fd.append('audio_dur', String(Math.round(root._adur * 1000) / 1000)); fd.append('vocals', vocWish === null ? (root._snd === 'own' && $('.lm-vocals', root).checked ? '1' : '0') : (vocWish ? '1' : '0')); if (cfg.mode === 'clipsc' && (vocWish === null ? !!(root._scHold && root._scHold()) : vocWish)) fd.append('sc_sing', '1'); fd.append('bed_db', $('.lm-beddb', root).value); fd.append('bed_norm', $('.lm-bednorm', root).checked ? '1' : '0'); if (cfg.mode === 'actionsc') loraForm(S, fd); }
         else loraForm(S, fd);
         seedForm(S, fd);
         /* The scene studios read the reference files BY PLACE: the server takes img0, img1, img2…
