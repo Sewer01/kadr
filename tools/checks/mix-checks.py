@@ -96,6 +96,27 @@ def build(kind, audio, loop=False, k=1, vocals=None, audio_cont=None, bed_db=Non
                                 audio_dur=(DUR if audio else 0.0), loop=bool(audio and loop), **kw)
 
 
+def scene_marks(kind, k):
+    """Отметки (секунды трека), с которых граф берёт кусок для каждой сцены. Считаем тем же
+    планировщиком, что и сборщик (wf.long_plan): старт фильма плюс путь предыдущих сцен минус
+    стык, - иначе проверка разошлась бы с тем, что действительно попадает в граф."""
+    plan = wf.long_plan([s for _p, s in SC])
+    if kind == "long":
+        return [((p["acc_before"] - p["ov"]) / wf.FPS if i else 0.0) for i, p in enumerate(plan)]
+    if kind == "long_part":
+        p = plan[k]
+        return [START + ((p["acc_before"] - p["ov"]) / wf.FPS if k else 0.0)]
+    return [5.2 if k else 0.0]             # action_part_graph: audio_at из build()
+
+
+def holds_expected(kind, k, loop):
+    """Сколько сцен могут держать голос физически: трек кончается на DUR, и без повтора за его
+    концом куска нет. Раньше граф всё равно ставил обрезку за конец файла, и ComfyUI падал на
+    TrimAudioDuration («Start time must be less than end time...»); теперь там честно нет
+    прижатия - см. _audio_piece в app/workflows.py."""
+    return sum(1 for m in scene_marks(kind, k) if loop or m < DUR)
+
+
 # случаи: каждый граф и каждая сцена, каждый в трёх случаях с файлом и без,
 # каждый ещё и с повтором трека и без него
 CASES = []
@@ -345,8 +366,12 @@ def check_case(title, kind, mode, loop, k):
         verdict(tag + ": прижатия звукового латента нет (модель сочиняет сама)", not pins)
         verdict(tag + ": без галочки VAEEncodeAudio в графе не осталось (прижатие снято)",
                 not find(g, "VAEEncodeAudio"), "VAEEncodeAudio: %s" % find(g, "VAEEncodeAudio"))
-    else:  # с галочкой: прижатие осталось, и смесь появилась
-        verdict(tag + ": прижатие звукового латента сохранилось", bool(pins), str(pins))
+    else:  # с галочкой: прижатие остаётся там, где кусок голоса ещё есть на треке
+        want = holds_expected(kind, kk, loop)
+        marks = ", ".join("%.1f с" % m for m in scene_marks(kind, kk))
+        verdict(tag + ": прижатие звукового латента есть ровно там, где кусок голоса ещё есть на треке "
+                       "(трек %.1f с, отметки сцен: %s)" % (DUR, marks),
+                len(pins) == want, "прижатий %d, ждём %d" % (len(pins), want))
         verdict(tag + ": прижатых сцен столько же, сколько в графе VAEEncodeAudio",
                 len(pins) == len(find(g, "VAEEncodeAudio")), str(find(g, "VAEEncodeAudio")))
         verdict(tag + ": фон идёт из файла, а не из отделённого голоса (в фоне есть музыка)",
@@ -371,7 +396,9 @@ for cont, mode in ((True, "file"), (True, "vocals")):
     print("\nстыковое продолжение звука (audio_cont) · %s" % ("файл + галочка" if mode == "vocals" else "файл, галочки нет"))
     print("   нод LatentConcat: %d · прижатие: %s" % (len(find(g, "LatentConcat")), pins or "нет"))
     if mode == "vocals":
-        verdict("audio_cont + галочка: прижатие не съедено продолжением", len(pins) == len(SC), str(pins))
+        want = holds_expected("long", 0, False)
+        verdict("audio_cont + галочка: прижатие не съедено продолжением (и стоит там, где трек ещё играет: %d сцен из %d)"
+                % (want, len(SC)), len(pins) == want, str(pins))
     else:
         verdict("audio_cont без галочки: сочинённый звук продолжается на стыке (LatentConcat есть)",
                 any(n["class_type"] == "LatentConcat" for n in g.values()))

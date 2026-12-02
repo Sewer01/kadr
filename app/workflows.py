@@ -780,6 +780,82 @@ def _loop_track(add, src, have, need):
     return acc
 
 
+# Границы куска аудио. TrimAudioDuration сам обрезает конец по длине файла, но падает, когда
+# старт не меньше конца (comfy_extras/nodes_audio.py, execute: start_frame >= end_frame ->
+# «TrimAudioDuration: Start time must be less than end time and be within the audio length.»).
+# Значит в графе не должно быть куска, у которого старт вышел за конец трека: либо настоящий
+# цикл из копий, либо - честно - никакого куска.
+
+
+def _mmss(sec):
+    s = max(0, int(round(float(sec or 0))))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def _audio_piece(add, src, at, dur, src_len=0.0, loop=False, notes=None, what="кусок аудио", clamp=False):
+    """(источник, старт, длительность), которые TrimAudioDuration точно примет.
+
+    `src_len` - известная длина аудио в секундах; 0 - длина не известна, и тогда границы
+    остаются ровно как раньше (резать нечем). `loop` - человек включил «пустой фон по
+    кругу»: если старт ушёл за конец файла, кусок берётся из склейки копий (`_loop_track`
+    из существующих нод TrimAudioDuration + AudioConcat), а старт считается по остатку от
+    длины - это и есть обещанный цикл, рот и фон продолжают идти по музыке.
+    `clamp` - так ведут себя ФОНОВЫЕ куски: повтора человек не просил, а тишина вместо
+    музыки - не выход, поэтому кусок сдвигается к концу трека и играет то, что есть
+    (длительность не меняется, конец узел обрежет сам). Прижатие голоса так не делают:
+    подставить голос с другой отметки означало бы двигать рот не по тем словам - там
+    возвращаем None, и вызывающий делает без прижатия.
+    Ни цикл, ни сдвиг не помогли (длины нет) - None и честная строка в `notes`.
+    Старт внутри трека, а хвост за него выходит - не ошибка: узел сам обрежет конец по длине
+    файла (nodes_audio.py), поэтому число не трогаем, а правду пишем в `notes`. Когда границы
+    и так влезали, значения возвращаются ровно как пришли - граф остаётся байт в байт.
+    """
+    neg = False   # старт правили (ушёл в минус) - тогда возвращаем исправленное число
+    try:
+        a, d = float(at or 0.0), float(dur or 0.0)
+        ln = float(src_len or 0.0)
+    except (TypeError, ValueError):
+        return src, at, dur
+    if a < 0:
+        # отрицательный старт узел понимает как «отсчёт от конца трека» - этого человек не просил
+        if notes is not None:
+            notes.append(f"{what}: начало ушло в минус - берём с начала трека")
+        a, neg = 0.0, True
+    if ln <= 0.0 or (a + d <= ln and d > 0.0):
+        return src, (a if neg else at), dur
+    if d <= 0.0:
+        if notes is not None:
+            notes.append(f"{what}: длительность куска нулевая - куска не берём")
+        return None
+    if a >= ln:
+        # вот настоящая причина ошибки ComfyUI: старт равен концу трека или вышел за него
+        if loop and ln > 0.4:
+            looped = _loop_track(add, src, ln, a + d)
+            if looped is not None:
+                if notes is not None:
+                    notes.append(f"{what}: трек короче сцены: начало {_mmss(a)}, трек {_mmss(ln)} - "
+                                 f"взяли этот кусок из зацикленного аудио, начало {_mmss(a % ln)}")
+                return looped, round(a % ln, 3), round(d, 3)
+        if clamp:
+            # фон без повтора: играем то, что от трека осталось, сдвигая кусок к его концу
+            a2 = round(max(0.0, ln - d), 3)
+            if notes is not None:
+                notes.append(f"{what}: этой отметки на треке нет (начало {_mmss(a)}, трек {_mmss(ln)}) - "
+                             f"фон играет с {_mmss(a2)}, то, что осталось")
+            return src, a2, dur
+        if notes is not None:
+            notes.append(f"{what}: трек короче сцены: начало {_mmss(a)}, трек {_mmss(ln)} - "
+                         "куска там нет, делаем без прижатия и без фона")
+        return None
+    if a + d > ln:
+        # старт внутри трека, а хвост за него выходит: TrimAudioDuration режет конец сам,
+        # числа не трогаем (иначе граф перестал бы совпадать с эталонами), но правду говорим
+        if notes is not None:
+            notes.append(f"{what}: трек короче сцены: начало {_mmss(a)}, трек {_mmss(ln)}, "
+                         f"остаток {_mmss(ln - a)} - дольше трек не играет")
+    return src, at, dur
+
+
 def _audio_bed_mix(add, bed, model_audio, stages=None, db=MUSIC_BG_DB):
     """Свой трек человека и звук модели остаются в ролике оба: трек лежит фоном приглушённым,
     а звук модели (или голос, который модель держит из файла) играет своей громкостью, чтобы речь
@@ -862,7 +938,7 @@ def _heard_audio(g, audio, vocals, bed_file, ids, sing=""):
     return heard, bed_src, held
 
 
-def _held_audio_latent(add, heard, at, total, audio_vae):
+def _held_audio_latent(add, heard, at, total, audio_vae, src_len=0.0, loop=False, notes=None):
     """Прижатие звукового латента - то, что решает, чей звук играет в фильме.
 
     С галочкой «модель слушает только голос» кусок голоса из файла держится нулевой маской
@@ -871,8 +947,18 @@ def _held_audio_latent(add, heard, at, total, audio_vae):
     сочиняет звук сама - иначе она продолжает трек человека, и в фильме слышна только музыка.
     `heard` - то, что слушает модель (`_heard_audio`), `at` - с какой секунды трека начинается
     эта сцена, `total` - кадров в сцене, `audio_vae` - нода звукового VAE.
+    `src_len`/`loop`/`notes` - защита границ куска (`_audio_piece`): раньше сцена, старт
+    которой ушёл за конец трека, ловила ошибку ComfyUI «TrimAudioDuration: Start time must be
+    less than end time and be within the audio length.» Возвращает None, когда куска нет
+    (трек короче сцены, а повтора человек не включал): вызывающий оставляет чистый латент,
+    то есть делает без прижатия, и честно говорит об этом.
     """
-    trim = add("TrimAudioDuration", audio=heard, start_index=round(at, 3), duration=round(total / FPS, 3))
+    piece = _audio_piece(add, heard, round(at, 3), round(total / FPS, 3), src_len, loop, notes,
+                         "прижатие голоса из файла")
+    if piece is None:
+        return None
+    heard, at, dur = piece
+    trim = add("TrimAudioDuration", audio=heard, start_index=at, duration=dur)
     enc = add("VAEEncodeAudio", audio=[trim, 0], vae=audio_vae)
     amask = add("SolidMask", value=0.0, width=_audio_tokens(total), height=2)   # тот же пересчёт кадров в шаги звукового латента
     return [add("SetLatentNoiseMask", samples=[enc, 0], mask=[amask, 0]), 0]
@@ -897,7 +983,8 @@ def _join_noise_mask(add, lw, lh, t_ov, t_tot):
     return add("ImageToMask", image=[both, 0], channel="red")
 
 
-def _bed_under_model(add, bed_src, at, dur, model_audio, stages, db=MUSIC_BG_DB, mark=None):
+def _bed_under_model(add, bed_src, at, dur, model_audio, stages, db=MUSIC_BG_DB, mark=None,
+                     src_len=0.0, loop=False, notes=None):
     """Дорожка человека ложится под звук модели - финальная сборка звуковой дорожки сцены.
 
     `bed_src` - дорожка фона (`_heard_audio`, а при повторе трека её зацикленная копия
@@ -905,7 +992,15 @@ def _bed_under_model(add, bed_src, at, dur, model_audio, stages, db=MUSIC_BG_DB,
     делает `_audio_bed_mix`: трек играет фоном тише на `db` (уровень с ползунка), звук модели
     - своей громкостью и задаёт длину смеси, поэтому короткий трек не обрывает ролик.
     `mark` - этап, которым помечить обрезку фона (в Экшн-студии это "decode").
+    `src_len`/`loop`/`notes` - защита границ куска (`_audio_piece`): если старт фона ушёл за
+    конец файла, TrimAudioDuration падал с «Start time must be less than end time...»; теперь
+    кусок берётся из зацикленного аудио, из остатка, либо фона честно нет (возвращается звук
+    модели) и причина лежит в `notes`.
     """
+    piece_src = _audio_piece(add, bed_src, at, dur, src_len, loop, notes, "фон ролика", clamp=True)
+    if piece_src is None:
+        return model_audio
+    bed_src, at, dur = piece_src
     piece = add("TrimAudioDuration", audio=bed_src, start_index=at, duration=dur)
     if stages is not None and mark:
         stages[piece] = mark
@@ -941,7 +1036,7 @@ def _sample_scene(add, v_latent, a_latent, cond, model, seed_scene, sampler_id="
     return smp, add("VAEDecode", samples=[smp, 1], vae=video_vae)
 
 
-def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pika=None, extra_loras=(), ref_size="match", vocals=None, preview=None, fresh=(), audio_cont=False, draft=False, frame=None, loop=False, audio_dur=0.0, scene_audios=(), bed_db=MUSIC_BG_DB, bed_file=None, sing=""):
+def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pika=None, extra_loras=(), ref_size="match", vocals=None, preview=None, fresh=(), audio_cont=False, draft=False, frame=None, loop=False, audio_dur=0.0, scene_audios=(), bed_db=MUSIC_BG_DB, bed_file=None, sing="", notes=None):
     """Scenes [(prompt, seconds), ...] rendered one after another; every next scene continues the last second of the
     previous one (latent cut + noise mask), with the same reference pictures, and optionally follows a music track.
 
@@ -952,6 +1047,8 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
     ровная по громкости копия файла: фон берётся из неё, а модель по-прежнему слушает подлинный файл.
     `sing` - поющая сцена Большого клипа ("vocal" - держим голос, фоном минус; "track" - держим
     весь трек, и отдельный фон не нужен: он и есть трек). См. `_heard_audio`.
+    `notes` - список, куда сборка кладёт честные строки о том, что трек короче сцены и как это
+    решено (прижатие без куска, остаток, зацикливание). Вызывающий показывает их человеку.
     """
     # модельная цепочка, предпросмотр и ноды сэмплера/расписания - общие на весь фильм и на одну сцену
     g, model = _long_base(m, pika, extra_loras, draft, preview)
@@ -960,6 +1057,7 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
     heard, bed_src, held = _heard_audio(g, audio, vocals, bed_file, ("11", "12", "13", "15"), sing=sing)
     stages = {n: "load" for n in g}
     plan = long_plan([sc[1] for sc in scenes], fresh=fresh)
+    notes = notes if notes is not None else []
     nid = [200]
 
     def add(cls, **inputs):
@@ -984,9 +1082,14 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
         _refs(g, ref, refs, audios=own_a, base=1000 + 10 * i, abase=5000 + 4 * i, atrim=15)
         new = add("LTXVSeparateAVLatent", av_latent=[ref, 1])
         a_lat = [new, 1]   # звук сочиняет модель: латент чистый, как когда общего файла нет
+        hold = held   # по этой сцене: прижатие может и не состояться, если куска голоса нет
         if held:   # кусок голоса из файла держится нулевой маской: общее прижатие `_held_audio_latent`
             ptr = start + (p["acc_before"] - ov) / FPS if i else start
-            a_lat = _held_audio_latent(add, heard, ptr, total, ["7", 0])
+            lat = _held_audio_latent(add, heard, ptr, total, ["7", 0], src_len=audio_dur, loop=loop, notes=notes)
+            if lat:
+                a_lat = lat
+            else:
+                hold = False   # куска нет: латент чистый, и лесенка на стыке снова нужна сочинённому звуку
         if i == 0 or ov == 0:   # the first scene, or a new shot: starts from the references only
             v_lat = [new, 0]
         else:
@@ -996,7 +1099,7 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
             v_lat = [add("SetLatentNoiseMask", samples=[cut2, 0], mask=[vmask, 0]), 0]
             # сочинённый звук продолжается от прошлой сцены, чтобы на стыке не было скачка; когда
             # модель держит голос из файла, прижатие важнее: это продолжение съело бы его целиком
-            if audio_cont and not held:   # the sound made by the model continues the sound of the previous scene (no jump at the join)
+            if audio_cont and not hold:   # the sound made by the model continues the sound of the previous scene (no jump at the join)
                 a_lat = _audio_continue(add, [old, 1], [new, 1], ov, total)
         smp, img = _sample_scene(add, v_lat, a_lat, [ref, 0], model, seed + 100 * i)
         if i == 0:
@@ -1013,8 +1116,8 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
             kdur = round((p["acc_before"] - ov) / FPS, 3)
             kept = add("TrimAudioDuration", audio=prev_aud, start_index=0.0, duration=kdur)
             # лесенка на стыке нужна сочинённому звуку; держит модель голос - лесенка резала бы речь
-            a_out = _audio_fade(add, [kept, 0], kdur, tail=not held)           # the old scene dies away...
-            a_in = _audio_fade(add, [aud, 0], round(total / FPS, 3), head=not held)   # ...the new one swells up
+            a_out = _audio_fade(add, [kept, 0], kdur, tail=not hold)           # the old scene dies away...
+            a_in = _audio_fade(add, [aud, 0], round(total / FPS, 3), head=not hold)   # ...the new one swells up
             all_aud = [add("AudioConcat", audio1=a_out, audio2=a_in, direction="after"), 0]
         prev_aud = all_aud
         stages[aud] = "decode"
@@ -1025,16 +1128,18 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
         need = round(plan[-1]["acc"] / FPS, 3)
         left = max(0.0, float(audio_dur or 0) - float(start))
         bed_used, bed_at = bed_src, float(start)
+        bed_len = float(audio_dur or 0)   # длину знаем только у подлинника: зацикленная копия длиннее
         if loop and left > 0.4:
             # the same background, repeated until the film ends: a three-minute clip must not
             # lose its music after the first thirty seconds
             looped = _loop_track(add, bed_src, left, need)
             if looped:
-                bed_used, bed_at = looped, 0.0
+                bed_used, bed_at, bed_len = looped, 0.0, 0.0
         # Дорожка человека в фильме не одна: сверху играет звук модели (или голос, который модель
         # из файла держит), а файл - фоном тише, иначе музыка забивает речь. Уровень фона берётся
         # с ползунка, а длину смеси задаёт звук модели, поэтому короткий трек не обрывает ролик.
-        final_a = _bed_under_model(add, bed_used, bed_at, need, prev_aud, stages, bed_db)
+        final_a = _bed_under_model(add, bed_used, bed_at, need, prev_aud, stages, bed_db,
+                                   src_len=bed_len, loop=loop, notes=notes)
     else:
         final_a = prev_aud
     vid, save, sep2, tail, keep = _save_clip_and_state(add, prev_img, final_a, prev_lat, "H3Workspace/long")
@@ -1048,7 +1153,7 @@ LONG_STATE_TOKENS = 17   # latent tokens of the last second(s) of a scene that t
 
 def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start=0.0, pika=None, extra_loras=(),
                     ref_size="match", vocals=None, state=None, preview=None, src=None, cont_plan=False, fresh=(), draft=False, loop=False, audio_dur=0.0, scene_audios=(),
-                    bed_db=MUSIC_BG_DB, bed_file=None, sing=""):
+                    bed_db=MUSIC_BG_DB, bed_file=None, sing="", notes=None):
     """Scene number `k` (0-based) of the long video as its own job. Scene 0 starts fresh; scene k > 0 continues from the saved
     latent tail of scene k-1 (`state`, a .latent file in ComfyUI's input folder). The clip it saves has the overlap with the
     previous scene cut off, so the clips join end to end. Also saves the tail of its own latent for scene k+1.
@@ -1056,6 +1161,7 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
     `sing` - поющая сцена Большого клипа: "vocal" - модель держит отделённый голос своего участка
     трека (губы за словами песни), фоном играет минус; "track" - отделения голоса нет, держим весь
     трек и не кладём под него вторую копию. См. `_heard_audio`.
+    `notes` - список честных строк о коротком треке (см. `_audio_piece`): показывать человеку.
     """
     # модельная цепочка, предпросмотр и ноды сэмплера/расписания - общие на весь фильм и на одну сцену
     g, model = _long_base(m, pika, extra_loras, draft, preview)
@@ -1063,6 +1169,7 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
     # сборкой, что в остальном фильме и в Экшн-студии (`_heard_audio`)
     heard, bed_src, held = _heard_audio(g, audio, vocals, bed_file, ("11", "12", "13", "15"), sing=sing)
     stages = {n: "load" for n in g}
+    notes = notes if notes is not None else []
     cont = bool(src) and k == 0   # the first scene continues a video the user already has (src = (file in ComfyUI input, frames))
     plan = long_plan([sc[1] for sc in scenes], cont_first=bool(src) or cont_plan, fresh=fresh)   # a project that continues an existing video
     p, sc = plan[k], scenes[k]
@@ -1089,9 +1196,14 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
     _refs(g, ref, refs, audios=own_a, base=100, abase=5000, atrim=15)
     new = add("LTXVSeparateAVLatent", av_latent=[ref, 1])
     a_lat = [new, 1]   # звук сочиняет модель: латент чистый, как когда общего файла нет
+    hold = held   # прижатие может и не состояться: куска голоса может не быть (трек короче сцены)
     if held:   # прижатие звукового латента - общее со всеми студиями (`_held_audio_latent`)
         ptr = max(0.0, start - ov / FPS) if cont else start + ((p["acc_before"] - ov) / FPS if k else 0)
-        a_lat = _held_audio_latent(add, heard, ptr, total, ["7", 0])
+        lat = _held_audio_latent(add, heard, ptr, total, ["7", 0], src_len=audio_dur, loop=loop, notes=notes)
+        if lat:
+            a_lat = lat
+        else:
+            hold = False   # куска нет: латент чистый, лесенка на стыке снова нужна сочинённому звуку
     if (k == 0 and not cont) or new_shot:
         v_lat = [new, 0]
     else:
@@ -1119,20 +1231,26 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
                                                       duration=round(clip_len / FPS, 3)), 0]
     # soft edges: this clip is joined to the others later, a jump of sound at the join is hidden by a short fade
     # лесенка нужна только сочинённому звуку: держит модель голос из файла - лесенка резала бы речь
-    aud = _audio_fade(add, aud, round(clip_len / FPS, 3), head=bool((k or cont) and not held), tail=not held)
+    aud = _audio_fade(add, aud, round(clip_len / FPS, 3), head=bool((k or cont) and not hold), tail=not hold)
     if audio and sing != "track":
         # с "track" отдельного фона нет: в клипе уже лежит удержанный трек целиком,
         # вторая его копия под ним только подняла бы громкость
         a0 = start + (p["acc_before"] / FPS if k else 0)
+        bed_len = float(audio_dur or 0)
         if loop and audio_dur and a0 > float(audio_dur) - 0.4:
             # this scene sits past the end of the track: take its place inside the repeated copy
-            srcb = _loop_track(add, bed_src, float(audio_dur), a0 + 20.0) or bed_src
-            a0 = a0 % float(audio_dur)
+            srcb = _loop_track(add, bed_src, float(audio_dur), a0 + 20.0)
+            if srcb:
+                bed_len = 0.0   # длина склейки неизвестна, но она заведомо длиннее сцены
+                a0 = a0 % float(audio_dur)
+            else:
+                srcb = bed_src
         else:
             srcb = bed_src
         # трек человека играет фоном тише (уровень с ползунка), звук модели (или удержанный голос) -
         # сверху и задаёт длину смеси, поэтому короткий трек не обрывает клип; речь слышна
-        aud = _bed_under_model(add, srcb, round(a0, 3), round(clip_len / FPS, 3), aud, stages, bed_db)
+        aud = _bed_under_model(add, srcb, round(a0, 3), round(clip_len / FPS, 3), aud, stages, bed_db,
+                               src_len=bed_len, loop=loop, notes=notes)
     vid, save, sep2, tail, keep = _save_clip_and_state(add, frames_out, aud, [smp, 1], "H3Workspace/long_part")
     stages.update({ref: "encode", smp: "sample", img: "decode", vid: "save", save: "save", sep2: "save", tail: "save", keep: "save"})
     stages["__scenes__"] = {"n": len(scenes), "map": {smp: k}}
@@ -1279,7 +1397,7 @@ def action_part_graph(m, scenes, k, width, height, seed, images, loras, preview=
                       ltxv=True,
                       refiner_args=None, single=False, sing=False, steps=12, usarp=2,
                       audio=None, audio_at=0.0, audio_dur=0.0, loop=False, vocals=None, scene_audios=(),
-                      bed_db=MUSIC_BG_DB, bed_file=None):
+                      bed_db=MUSIC_BG_DB, bed_file=None, notes=None):
     """ACTION scene number `k` (0-based) of a scene-by-scene video, the same idea as long_part_graph (scene k continues the saved
     latent tail of scene k-1, the clip is cut off at the overlap) but with the action model: hybrid, DMAD + Speed Slider,
     8 steps at 0.6x size, learned latent upscale, 4 steps at full size. The sound is made by the model.
@@ -1290,6 +1408,7 @@ def action_part_graph(m, scenes, k, width, height, seed, images, loras, preview=
     faithful=True: the exact scheme of the original workflow (SelfLiftH3Sampler + H3SigmaRefiner, cleaner picture). The sampler
     takes the full-size latent with the tail of the previous scene and a noise mask, so there is no separate low-size pass."""
     plan = long_plan([sc[1] for sc in scenes], fresh=fresh)
+    notes = notes if notes is not None else []
     p, sc = plan[k], scenes[k]
     new_shot = k > 0 and k < len(fresh) and bool(fresh[k])
     total, ov = p["total"], p["ov"]
@@ -1349,23 +1468,31 @@ def action_part_graph(m, scenes, k, width, height, seed, images, loras, preview=
     # поэтому файл зацикливаем по тому же правилу отдельно. Выравнивание даёт фону СВОЮ ноду
     # LoadAudio с ровной копией: модель продолжает слушать подлинный файл (нода 14).
     heard, bed0, held = _heard_audio(g, audio, vocals, bed_file, ("14", "15", "16", "17"))
+    hold = held   # прижатие может не состояться (куса голоса нет) - лесенка на стыке зависит от этого
     a_lat = [new, 1]   # звук сочиняет модель: латент чистый, как когда общего файла нет
     if audio:
         # прижатый латент режется из того, что слушает модель (heard), фон - из дорожки выше (bed0)
         src, at = (heard if held else bed0), float(audio_at)
         need = round(total / FPS, 3)
-        if loop and float(audio_dur or 0) > 0.4 and max(0.0, float(audio_dur) - at) < need - 0.2:
-            repeated = _loop_track(add, src, float(audio_dur), at + need)
+        src_len = float(audio_dur or 0)
+        if loop and src_len > 0.4 and max(0.0, src_len - at) < need - 0.2:
+            repeated = _loop_track(add, src, src_len, at + need)
             if repeated:
-                src, at = repeated, at % float(audio_dur)
+                src, at, src_len = repeated, at % src_len, 0.0   # длина склейки заведомо длиннее сцены
         bed, bed_at = (src, at) if not held else (bed0, float(audio_at))
+        bed_len = src_len if not held else float(audio_dur or 0)
         if held and loop and float(audio_dur or 0) > 0.4 and max(0.0, float(audio_dur) - bed_at) < need - 0.2:
             rep = _loop_track(add, bed0, float(audio_dur), bed_at + need)
             if rep:
-                bed, bed_at = rep, bed_at % float(audio_dur)
+                bed, bed_at, bed_len = rep, bed_at % float(audio_dur), 0.0
+        hold = held
         if held:   # прижатие звукового латента - общее со всеми студиями (`_held_audio_latent`);
             # прижатый латент был причиной того, что в фильме играла одна музыка
-            a_lat = _held_audio_latent(add, src, at, total, ["6", 0])
+            lat = _held_audio_latent(add, src, at, total, ["6", 0], src_len=src_len, loop=loop, notes=notes)
+            if lat:
+                a_lat = lat
+            else:
+                hold = False   # куска нет: латент чистый, лесенка на стыке снова нужна сочинённому звуку
     stages = {}
     old_full = None
     if not cont:
@@ -1447,13 +1574,14 @@ def action_part_graph(m, scenes, k, width, height, seed, images, loras, preview=
                                               duration=round(clip_len / FPS, 3)), 0]
     # лесенка на краях нужна только сочинённому звуку: держит модель голос из файла - лесенка резала
     # бы речь, а трек человека и вовсе не должен проседать на каждом стыке
-    aud = _audio_fade(add, aud, round(clip_len / FPS, 3), head=cont and not held, tail=not held)
+    aud = _audio_fade(add, aud, round(clip_len / FPS, 3), head=cont and not hold, tail=not hold)
     if audio:
         # Кусок фона берётся тот же, что достался этой сцене (он уже зациклен, если включён повтор),
         # но глушится только в копии для ролика: то, что слушает модель, остаётся своей громкости.
         # Уровень фона - с ползунка; длину смеси задаёт звук модели, поэтому короткий трек не режет клип.
         aud = _bed_under_model(add, bed, round(bed_at + (ov / FPS if cont else 0.0), 3),
-                               round((clip_len if cont else total) / FPS, 3), aud, stages, bed_db, mark="decode")
+                               round((clip_len if cont else total) / FPS, 3), aud, stages, bed_db, mark="decode",
+                               src_len=bed_len, loop=loop, notes=notes)
     vid, save, sep2, tail, keep = _save_clip_and_state(add, frames_out, aud, final, "H3Workspace/long_part")
     stages.update({n: "load" for n in ["1", "2", "3", "4", "5", "6", "7"] + [x for x in g if x.isdigit() and 60 <= int(x) < 70]})
     if preview:

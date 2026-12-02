@@ -22,6 +22,26 @@ def _sub_run(cmd, secs, cwd):
 LOUDNORM_I, LOUDNORM_TP, LOUDNORM_LRA = -16.0, -1.5, 11
 
 
+def probe_duration(ff, src):
+    """Длина файла в секундах: ffmpeg сам печатает строку Duration, отдельный ffprobe не нужен
+    (тот же приём, что в разделе «Кадры движения»). Расшифровывается не больше секунды, поэтому
+    отвечает мгновенно. Возвращает None, если файл не открылся или строки длины нет: вызывающий
+    тогда поступает как раньше - например, не режет границы куска, потому что длину не знает.
+    Нужна она затем, чтобы граф знал настоящую длину трека: без неё TrimAudioDuration падает на
+    сцене, чей старт ушёл за конец файла («Start time must be less than end time...»)."""
+    try:
+        r = _sub_run([ff, "-hide_banner", "-i", str(src), "-t", "1", "-f", "null", "-"], 60, Path(str(src)).parent)
+    except Exception:   # декодер не запустился или не успел
+        return None
+    m = re.search(r"Duration:\s*(\d+):(\d\d):(\d\d(?:[.,]\d+)?)", (r.stderr or "") + (r.stdout or ""))
+    if not m:
+        return None
+    try:
+        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3).replace(",", "."))
+    except ValueError:
+        return None
+
+
 def loudnorm_bed(ff, src, dst):
     """Ровная по громкости копия фоновой музыки: два прохода ffmpeg loudnorm. Первый измеряет файл,
     второй применяет ровно измеренные значения, поэтому трек приходит к одной заданной громкости

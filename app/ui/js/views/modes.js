@@ -1706,7 +1706,8 @@ export function makeRefMode(cfg) {
         if ((c._dn && (c._dn.draft || c._dn.final)) || (c._old && (c._old.draft || c._old.final))) n++;
         c._dn = { draft: null, final: null }; c._old = null;
       }
-      if (!n) return 0;
+      /* Перерисовываем и когда в памяти клипа не было: плеер ленты мог держать прежний ролик
+         (например, после возврата проекта), а человек судит о сбросе именно по картинке. */
       renderTL(); showClip(); refreshStates();
       if (root._save && !root._restoring) root._save();
       return n;
@@ -3415,6 +3416,59 @@ export function makeRefMode(cfg) {
         musFold.title = f ? 'Фон всего ролика лежит в этой карточке: раскройте её, чтобы обрезать трек, поменять «Начать с» или позвать «Сцены по треку»' : '';
       };
       root._musFoldSync = musFoldSync;
+      /* Фон ролика человек может выключить, НЕ удаляя трек: трек остаётся на месте, его слова
+         по-прежнему распознаются («Читать слова песни», «Сцены по треку»), но в модель генерации
+         фоновое аудио 1 не уходит - ни как фон, ни как то, что модель держит (рот, прижатие).
+         Кнопка стоит в шапке карточки - сразу после заголовка, до плашки с именем файла: карточка
+         свёрнута, а состояние всё равно видно. Помнится по разделу; по умолчанию «вкл» - то есть
+         ровно прежнее поведение. */
+      const bedBtn = document.createElement('button');
+      bedBtn.type = 'button';
+      bedBtn.className = 'btn mini mus-bed';
+      let bedOn = true;
+      try { bedOn = localStorage.getItem('h3-bed-' + cfg.mode) !== '0'; } catch (e) { }
+      const bedHint = document.createElement('div');
+      bedHint.className = 'hint mus-bed-hint';
+      bedHint.style.cssText = 'margin:0 0 8px;font-size:12px;line-height:1.45';
+      /* Заголовок карточки ниже переставляется целиком (innerHTML с новым номером), поэтому
+         кнопку вешает отдельная функция: её зовёт и покраска, и место после заголовка.
+         Рядом убираем кнопку прежней сборки раздела: раздел перестраивается при смене режима,
+         а старая кнопка, оставшаяся в шапке, переключала бы не то состояние. */
+      const bedMount = () => {
+        const h = $('h3', musCard); if (!h) return;
+        [...h.querySelectorAll('.mus-bed')].forEach(o => { if (o !== bedBtn) o.remove(); });
+        if (bedBtn.parentElement !== h) h.append(bedBtn);
+      };
+      root._bedMount = bedMount;
+      const oldHint = $('.mus-bed-hint', musCard); if (oldHint) oldHint.remove();
+      $('.card-h', musCard).insertAdjacentElement('afterend', bedHint);
+      const bedPaint = () => {
+        bedMount();
+        bedBtn.classList.toggle('on', bedOn);
+        bedBtn.classList.toggle('mus-bed-off', !bedOn);
+        bedBtn.textContent = bedOn ? 'Фон в модель' : 'Фон выключен';
+        bedBtn.setAttribute('aria-pressed', bedOn ? 'true' : 'false');
+        bedBtn.title = bedOn
+          ? 'Включено (как было всегда): фон ролика (Audio 1) участвует в расчёте - модель держит из него голос, а сам он играет в ролике тише звука модели. Нажмите, чтобы НЕ отправлять фон в модель: трек останется на месте, его слова будут доступны («Читать слова песни», «Сцены по треку»), но фона и прижатия голоса не будет.'
+          : 'Выключено: фон ролика не уходит в модель генерации - в ролике играет только звук модели (и своё аудио сцен). Трек остаётся в карточке, распознавание его слов работает. Нажмите, чтобы вернуть фон в расчёт.';
+        bedHint.textContent = bedOn
+          ? 'Кнопка «Фон в модель» включена: фоновое аудио 1 участвует в расчёте клипа.'
+          : 'Кнопка «Фон выключен»: фоновое аудио 1 НЕ уходит в модель - в ролике играет только сочинённый ею звук, без прижатия голоса из трека. Сам трек лежит на месте, «Читать слова песни» его слышит'
+            + (cfg.clipScenes ? ', но флаг пения без фона не работает: петь нечему.' : '.') + ' Нажмите кнопку ещё раз, чтобы вернуть фон в расчёт.';
+        musFoldSync();
+        try { root._setSndState && root._setSndState(root._snd); } catch (e) { }
+      };
+      bedBtn.addEventListener('click', e => {
+        e.preventDefault(); e.stopPropagation();   // шапка карточки складывает её, а тут - своя кнопка
+        bedOn = !bedOn;
+        try { localStorage.setItem('h3-bed-' + cfg.mode, bedOn ? '1' : '0'); } catch (err) { }
+        bedPaint();
+        noteMsg(bedOn ? 'фон включён: фоновое аудио 1 снова уходит в модель'
+          : 'фон выключен человеком: фоновое аудио 1 не уйдёт в модель, трек остаётся на месте и распознаётся');
+        try { if (root._save && !root._restoring) root._save(); } catch (err) { }
+      });
+      root._bedOn = () => bedOn;
+      bedPaint();
       $('h3', hdr).innerHTML = '<span class="n">5</span>Параметры';
       $('.lm-qnote', root)?.remove();
       const how = $('details.agvar', top); if (how) how.open = false;
@@ -3527,6 +3581,7 @@ export function makeRefMode(cfg) {
       // pictures right after the settings, then the scenes
       $('h3', refsCard).innerHTML = '<span class="n">1</span>Изображения героя и места';
       $('h3', musCard).innerHTML = '<span class="n">2</span>Аудио';
+      if (root._bedMount) root._bedMount();   // заголовок переписан целиком - кнопка возвращается на место
       /* Карточка «3 Сценарий»: одно окно текста. Поля промта здесь нет - промты живут
          в сценах, - зато рядом лежат все теги: общие теги героев и песни студии и теги
          каждой сцены, помеченные номером сцены. Нажатие на тег вставляет его туда, где
@@ -3720,12 +3775,26 @@ export function makeRefMode(cfg) {
       if (!cfg.clipScenes) {
         /* Та же галка в Киностудии и «Экшн фильме» делает не «пение», а держание ГОЛОСА:
            файл там - речь, и модель ведёт рот по вашему аудио, а музыка играет фоном.
-           Название и подсказка говорят то, что действительно происходит в этом разделе. */
+           Название говорит то, что действительно происходит, и лежит галка теперь в
+           карточке «Сценарий» - под рядом кнопок, тем же рядом, что флаги в клипе:
+           она про то, как играется сцена, а не про звук как таковой. Поведение не менялось. */
         const vb = $('.lm-vocals', root), vlab = vb && vb.closest('label');
         if (vlab) {
           const node = [...vlab.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
-          if (node) node.textContent = ' Рот открывается под ваш файл (голос из файла держится)';
-          vlab.title = 'Включено: модель держит голос из вашего аудиофайла - рот персонажа открывается под вашу речь или песню, а музыка из файла играет в ролике фоном тише. Выключено: звук создаёт сама модель, ваш файл играет только фоном тише.';
+          if (node) node.textContent = ' Рот открывается под <Audio 1>';
+          vlab.title = 'Включено: модель держит голос из аудио 1 - рот персонажа открывается под вашу речь или песню, а сама музыка из файла играет в ролике фоном тише. Выключено: звук создаёт сама модель, ваш файл играет только фоном тише. Если фон выключен кнопкой в шапке карточки «Аудио», флагу не на что опираться: рот ведёт модель.';
+          const btnRow = srWin && (srWin.scButtons || srWin.buttons);
+          if (btnRow) {
+            vlab.classList.add('sr-flag');
+            vlab.style.marginTop = '';
+            const flagRow = document.createElement('div');
+            flagRow.className = 'sr-flags';
+            const flagCap = document.createElement('div');
+            flagCap.className = 'hint sr-flag-cap';
+            flagCap.textContent = 'Флаг «Рот открывается под <Audio 1>» включён - персонаж говорит или поёт голосом из аудио 1: модель держит его вокал и ведёт рот по вашему файлу, а музыка из файла играет в ролике фоном тише. Выключен - звук сцены сочиняет модель, файл остаётся фоном. Без аудио 1 (файла нет или фон выключен кнопкой в шапке «Аудио») флаг ни на что не влияет.';
+            btnRow.after(flagRow, flagCap);
+            flagRow.append(vlab);
+          }
         }
       }
       if (cfg.clipScenes) {
@@ -4434,7 +4503,9 @@ export function makeRefMode(cfg) {
           if (wave.length) stRow.after(...wave);
         }
         const voc = $('.lm-vocals', root), vocRow = voc && voc.closest('label');
-        if (vocRow) extra.append(vocRow);   // «музыка в готовом ролике целиком» - флаг остаётся на виду
+        /* В Клипе ряд Audio 1 держит флаг у себя (там он скрыт), а в Киностудии и «Экшн фильме»
+           флаг уехал в карточку «Сценарий» под ряд кнопок - обратно в ряд фона его не тянем. */
+        if (vocRow && !vocRow.closest('.sr-flags')) extra.append(vocRow);   // «музыка в готовом ролике целиком» - флаг остаётся на виду
         const bedRow = $('.lm-bed', root);
         if (bedRow) extra.append(bedRow);   // ползунок уровня музыки и выравнивание - рядом с остальными флагами фона
         lp.querySelector('input').checked = root._loop !== false;
@@ -4814,19 +4885,29 @@ export function makeRefMode(cfg) {
       own: voc => 'Аудио есть: каждая сцена получает свой кусок по порядку (он подписан в карточке сцены). '
         + (voc
           /* Клип: держание вокала - это ВЫКЛЮЧЕННЫЙ флаг «Персонаж поёт написанные слова»
-             из карточки «Сценарий»; в остальных студиях это галка «Рот открывается под ваш
-             файл», которая живёт здесь же, в «Аудио». */
+             из карточки «Сценарий»; в остальных студиях это флаг «Рот открывается под
+             <Audio 1>», который тоже лежит в «Сценарии», под рядом кнопок. */
           ? (cfg.clipScenes
             ? 'Флаг «Персонаж поёт написанные слова» в карточке «Сценарий» выключен (так по умолчанию): модель поёт аудио 1 сама и держит вокал трека, рот открывается под песню, музыка играет фоном тише.'
-            : 'Флаг «Рот открывается под ваш файл» включён: модель держит вокал вашего файла, рот открывается под песню, голос в ролике ваш, а музыка играет фоном тише.')
+            : 'Флаг «Рот открывается под <Audio 1>» в карточке «Сценарий» включён: модель держит вокал вашего файла, рот открывается под речь или песню, голос в ролике ваш, а музыка играет фоном тише.')
           : (cfg.clipScenes
             ? 'Флаг «Персонаж поёт написанные слова» в карточке «Сценарий» включён: модель поёт слова из поля на карточке сцены, вокал трека не держится, музыка играет фоном тише.'
-            : 'Флаг «Персонаж поёт написанные слова» выключен: модель сочиняет звук сама, а ваша музыка играет в ролике фоном тише, чтобы речь была слышна.'))
+            : 'Флаг «Рот открывается под <Audio 1>» в карточке «Сценарий» выключен: модель сочиняет звук сама, а ваша музыка играет в ролике фоном тише, чтобы речь была слышна.'))
         + (cfg.clipScenes ? ' Флаг «Читать слова песни» (он тоже в «Сценарии», работает только с верхним) кладёт распознанные слова участка в поле текста песни сцены; кнопка «Сцены по треку» - там же, в ряду кнопок. ' : '')
         + ' Тег <Audio 1> в тексте сцены говорит модели, что это фоновый звук именно этой сцены.'
         + ' Уровень музыки задаётся ползунком, а «Выровнять громкость трека» приводит файл к общей громкости; если трек короче фильма, музыка кончится там, где кончился файл, а звук ролика продолжится.'
     };
-    const setSndState = v => { const el = $('.lm-sndstate', root), voc = $('.lm-vocals', root); if (el && HINT[v]) el.textContent = HINT[v](!!(voc && voc.checked)); };
+    const setSndState = v => {
+      const el = $('.lm-sndstate', root), voc = $('.lm-vocals', root);
+      if (!el) return;
+      /* Кнопка «Фон выключен» важнее всего остального про звук: файл на месте, но в модель
+         он не идёт, и писать «аудио есть» было бы неправдой. */
+      if (cfg.scenes && root._bedOn && !root._bedOn()) {
+        el.textContent = 'Кнопка «Фон выключен» в шапке карточки: фоновое аудио 1 не уходит в модель - звук для ролика сочинит она сама. Трек лежит на месте, распознавание его слов («Читать слова песни», «Сцены по треку») работает; флаги про голос и пение без фона ни на что не влияют.';
+        return;
+      }
+      if (HINT[v]) el.textContent = HINT[v](!!(voc && voc.checked));
+    };
     root._setSndState = setSndState;   // проверка запуска лежит вне этой области видимости - пусть красит подсказку через корень
     // галочка меняет не только расчёт, но и то, что написано над ней: подсказка должна говорить правду
     const vocBox = $('.lm-vocals', root);
@@ -4944,13 +5025,22 @@ export function makeRefMode(cfg) {
        файлом - вся лента. */
     onStarted: () => {
       if (!cfg.scenes || !root._clearRun) return;
+      root._retryK = null;   // пуск принят: запасная цель больше не нужна
       if (root._mode !== 'parts') { root._clearRun(0, 'end'); return; }
       if (root._startTest) return;   // проба размера: клип сцены при ней остаётся на месте
       /* Цепочка «Сделать все сцены» идёт от своей сцены и до конца - с неё и чистим.
          Кнопка одной сцены, поставленная поверх чужой цепочки, убирает только свою
-         сцену: остальное человек ещё не просил переделывать. */
-      if (root._startPart != null && root._chainPart === root._startPart) root._clearRun(root._startPart, 'end');
-      else if (root._startPart != null) root._clearRun(root._startPart);
+         сцену: остальное человек ещё не просил переделывать.
+         Снимаем показ и по принятой сцене, и по той, которую человек просил: раньше эти
+         два номера иногда разъезжались (повтор сборки формы после окна предупреждений), и
+         прежний ролик оставался на экране. Номера не проставлены вовсе - берём выбранную сцену. */
+      const sent = root._startPart != null ? root._startPart : (root._sel != null ? root._sel : null);
+      const want = root._startWanted != null ? root._startWanted : sent;
+      root._startWanted = null;
+      if (sent == null && want == null) return;
+      new Set([sent, want].filter(x => x != null)).forEach(i => {
+        if (root._chainPart === i) root._clearRun(i, 'end'); else root._clearRun(i);
+      });
     },
     meta: () => ({ mode: cfg.mode, prompt: promptEl().value.trim(), sub: '' }),
     onDone: item => { addToLib(item); if (cfg.scenes && item.long && root._partDone) root._partDone(item); },
@@ -5007,7 +5097,13 @@ export function makeRefMode(cfg) {
              на повторе цель уже израсходована, и цепочка гибла молча - сборка вставала
              после первой сцены со словами «цепочка не совпала». */
           if (root._target == null && !force) root._chainPart = null;
+          /* Цель пуска переживает повтор сборки формы. После окна «Перед запуском» root._target
+             уже израсходован, и без запаса цель пересчитывалась как «первая неготовая»: человек
+             жмёт «Переделать» на сцене 1, в расчёт уходила сцена 2, и её же видео и снималось, а
+             карточка сцены 1 оставалась с прежним роликом. Запас живёт до принятого пуска. */
+          const wanted = root._target != null ? root._target : (force ? root._retryK : null);
           let k = root._target; root._target = null;
+          if (k == null && force && root._retryK != null) k = root._retryK;
           const tst = root._test; root._test = null;
           if (k == null) k = root._ready();
           if (k >= all.length) {
@@ -5019,6 +5115,8 @@ export function makeRefMode(cfg) {
           }
           if (!tst && !root._canGo(k)) throw new Error(`Сначала сделайте сцену ${k}: эта продолжает её конец. Или отметьте у сцены «Сменить план здесь».`);
           root._startPart = k; root._startTest = tst || null;   // что именно сейчас пойдёт в расчёт - по этому и чистится показ
+          root._startWanted = wanted != null ? wanted : k;      // какую сцену просил человек (по ней тоже снимается показ)
+          root._retryK = k;                                     // та же цель на повторе после окна предупреждений
           fd.append('part', k); fd.append('run', root._run); if (root._q === 'draft' && !tst) fd.append('draft', '1'); fd.append('variant', String(all[k]._var || 0));
           if (tst) { fd.set('quality', tst.q); fd.delete('width'); fd.delete('height'); fd.append('test', '1'); }   // a size test: the scene alone, in the chosen size
           else {
@@ -5195,15 +5293,25 @@ export function makeRefMode(cfg) {
         framePlates.forEach(r => { if (r._file) fd.append(r._frameKey, r._file); });
         if (cfg.scenes && root._srcFrameFile) fd.append('srcframe', root._srcFrameFile);   // the frame of the continued video: a picture of its own
         if (vidsEl) files('.rm-vids .slot').forEach((s, i) => fd.append('vid' + i, s._file));
-        (cfg.scenes && root._snd !== 'own' ? [] : files('.rm-auds .slot')).forEach((s, i) => fd.append('aud' + i, s._file));
+        /* Кнопка «Фон выключен» в шапке карточки «Аудио»: фоновое аудио 1 в запрос не кладется,
+           поэтому сервер считает, что своего звука нет, и модель озвучивает ролик сама. Трек при
+           этом остаётся в карточке (он не удалялся), и распознавание его слов работает: оно
+           читает файл страницы, а не этот запрос. Образцы 2 и 3 (aud1, aud2) отправляются как обычно. */
+        const bedOff = !!(cfg.scenes && root._bedOn && !root._bedOn());
+        (cfg.scenes && (root._snd !== 'own' || bedOff) ? [] : files('.rm-auds .slot')).forEach((s, i) => fd.append('aud' + i, s._file));
         if (cfg.scenes && !files('.rm-auds .slot').length && root._faudRow && root._faudRow.files[0]) {
           /* Фон живёт в своём ряду, а зеркало в старый тайл не легло: без этого
              файл ушёл бы в расчёт пустым, и сервер честно сказал бы «<Audio 1>
              нет», хотя трек лежит на месте. Отправляем прямо из ряда - и заодно
              включаем флаг своего звука, чтобы сервер не счёл фон отсутствующим. */
-          fd.append('aud0', root._faudRow.files[0]);
-          if (root._snd !== 'own') { root._snd = 'own'; root._setSndState && root._setSndState('own'); }
+          if (bedOff) noteMsg('фон выключен кнопкой в шапке карточки «Аудио»: фоновое аудио 1 не ушло в модель генерации, трек на месте');
+          else {
+            fd.append('aud0', root._faudRow.files[0]);
+            if (root._snd !== 'own') { root._snd = 'own'; root._setSndState && root._setSndState('own'); }
+          }
         }
+        if (bedOff && files('.rm-auds .slot').length)
+          noteMsg('фон выключен кнопкой в шапке карточки «Аудио»: фоновое аудио 1 не ушло в модель генерации, трек на месте');
         return fd;
       },
     },

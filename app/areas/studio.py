@@ -4,7 +4,7 @@
 
 from aiohttp import web
 from applog import applog
-from ffrun import loudnorm_bed
+from ffrun import loudnorm_bed, probe_duration
 from formutil import bed_level, lora_strength
 from netutil import comfy_error_text
 from pathlib import Path
@@ -338,6 +338,36 @@ class StudioMixin:
             if got:
                 bed_file, bed_note = await self.bed_norm(self._long_run, got[1], got[0], self.rh())
         bed_say = (" · " + bed_note) if bed_note else ""   # короткая правда о выравнивании - в задании и в Библиотеке
+        # Куда сборка графа кладёт честные строки о коротком треке (`workflows._audio_piece`):
+        # без них человек получил бы только ошибку ComfyUI «TrimAudioDuration: Start time must
+        # be less than end time and be within the audio length.»
+        audio_notes = []
+        # Настоящая длина трека: по ней граф режет границы куска фона и прижатия. Из формы она
+        # приезжает не всегда (метаданные аудио элемент страницы мог не успеть прочитать), а без
+        # неё сцена, старт которой за концом файла, ловила ошибку ComfyUI «TrimAudioDuration:
+        # Start time must be less than end time and be within the audio length.»
+        try:
+            audio_dur = float(form.get("audio_dur") or 0)
+        except ValueError:
+            audio_dur = 0.0
+        if audio and audio_dur <= 0:
+            got = (self._capture or {}).get("aud0")
+            ff = self._ffmpeg()
+            if got and ff:
+                def _probe():   # декодер вне цикла событий: читаем только заголовок файла
+                    root = Path(os.environ.get("TEMP") or ".")
+                    tmp = Path(tempfile.mkdtemp(prefix="h3dur-", dir=str(root)))
+                    try:
+                        src = tmp / ("in" + (got[0] or ".mp3"))
+                        src.write_bytes(got[1])
+                        return probe_duration(ff, src)
+                    finally:
+                        shutil.rmtree(tmp, ignore_errors=True)
+                try:
+                    audio_dur = float(await asyncio.to_thread(_probe) or 0)
+                except Exception as e:   # замер не вышел - длины нет, сборка ведёт себя как раньше
+                    applog("длина трека не измерилась: %s" % type(e).__name__)
+                applog("длина трека для границ куска: %.1f с" % audio_dur if audio_dur > 0 else "длина трека неизвестна - границы куска не режутся")
         try:
             start = max(0.0, float(form.get("start") or 0))
         except ValueError:
@@ -430,9 +460,10 @@ class StudioMixin:
                 plan_a = wf.long_plan([sc[1] for sc in scenes], fresh=fresh)   # where this scene sits on the track
                 audio_at = round(max(0.0, (plan_a[k]["acc_before"] - plan_a[k]["ov"]) / wf.FPS), 3) if audio else 0.0
                 graph, stages = wf.action_part_graph(self.model_names, scenes, k, width, height, seed, images, aloras,
-                                                     audio=audio, audio_at=audio_at, audio_dur=float(form.get("audio_dur") or 0),
+                                                     audio=audio, audio_at=audio_at, audio_dur=audio_dur,
                                                      loop=form.get("music_loop") == "1", vocals=vocals, scene_audios=sc_audios,
                                                      bed_db=bed_db, bed_file=bed_file,
+                                                     notes=audio_notes,
                                                      preview=await self.preview_opts(), state=state, fresh=fresh,
                                                      faithful=faithful and k == 0, usarp=usarp,
                 ltxv=await self.has_node("LTXVSetVideoLatentNoiseMasks"))
@@ -446,10 +477,14 @@ class StudioMixin:
                 graph, stages = wf.long_part_graph(self.model_names, scenes, k, width, height, seed, images, audio, start,
                                                    dmad if draft else self.model_names["pika_lora"], self.custom_loras("clipsc" if getattr(self, "_studio_mode", "") == "clipsc" else "long"), ref_size, vocals, state,
                                                    await self.preview_opts(), cont, form.get("src_project") == "1", fresh, draft,
-                                                   loop=form.get("music_loop") == "1", audio_dur=float(form.get("audio_dur") or 0),
-                                                   scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file, sing=sing)
+                                                   loop=form.get("music_loop") == "1", audio_dur=audio_dur,
+                                                   scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file, sing=sing, notes=audio_notes)
             plan = wf.long_plan([sc[1] for sc in scenes], cont_first=bool(cont) or form.get("src_project") == "1", fresh=fresh)
-            sub = f"сцена {k + 1} из {len(scenes)}" + (" · музыка" if audio else " · звук от модели") + bed_say + sing_say
+            # трек короче сцены: правду - в плашку задания и в журнал, а не ошибку ComfyUI
+            for n in audio_notes:
+                applog("звук сцены " + str(k + 1) + ": " + n)
+            sub = (f"сцена {k + 1} из {len(scenes)}" + (" · музыка" if audio else " · звук от модели") + bed_say + sing_say
+                   + (" · " + "; ".join(audio_notes) if audio_notes else ""))
             return await self.queue(graph, stages, {
                 "mode": "actionsc" if act else ("clipsc" if getattr(self, "_studio_mode", "") == "clipsc" else "long"), "sub": sub + (" · черновик" if draft else f" · проба {width}×{height}" if test else ""), "prompt": scenes[k][0], "aspect": aspect, "q": quality,
                 "bed_db": bed_db, "bed_note": bed_note,   # уровень музыки и честно про выравнивание: попадут в запись Библиотеки
@@ -458,12 +493,17 @@ class StudioMixin:
                 "ref_size": ref_size})
         graph, stages = wf.long_graph(self.model_names, scenes, width, height, seed, images, audio, start,
                                       dmad if draft else self.model_names["pika_lora"], self.custom_loras("long"), ref_size, vocals, await self.preview_opts(), fresh, False, draft,
-                                      frame=files.get("srcframe"), loop=form.get("music_loop") == "1", audio_dur=float(form.get("audio_dur") or 0),
-                                      scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file, sing=sing)   # the continued video's last frame: a picture of its own
+                                      frame=files.get("srcframe"), loop=form.get("music_loop") == "1", audio_dur=audio_dur,
+                                      scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file, sing=sing,   # the continued video's last frame: a picture of its own
+                                      notes=audio_notes)
         run = re.sub(r"[^A-Za-z0-9]", "", form.get("run", ""))[:32]
         self._long_run = run
         total = wf.long_plan([sc[1] for sc in scenes], fresh=fresh)[-1]["acc"] / wf.FPS
-        sub = f"{len(scenes)} сцен · {len(images)} карт." + (", музыка" if audio else ", звук от модели") + (" · черновик" if draft else "") + bed_say + sing_say
+        for n in audio_notes:
+            applog("звук фильма: " + n)   # трек короче фильма - честно в журнал
+        sub = (f"{len(scenes)} сцен · {len(images)} карт." + (", музыка" if audio else ", звук от модели")
+               + (" · черновик" if draft else "") + bed_say + sing_say
+               + (" · " + "; ".join(audio_notes) if audio_notes else ""))
         meta = {"mode": "long", "sub": sub, "prompt": "\n\n".join(sc[0] for sc in scenes), "aspect": aspect, "q": quality,
                 "bed_db": bed_db, "bed_note": bed_note,   # то же, что у сцен по частям: уровень музыки и честно про выравнивание
                 "len": round(total, 1), "res": f"{width}×{height}", "seed": seed}
