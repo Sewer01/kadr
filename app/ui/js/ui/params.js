@@ -179,7 +179,7 @@ export function szWire(el, st, onChange, getBase) {
     const [bw, bh] = (getBase && getBase()) || [1376, 768], k = 2048 / Math.max(bw, bh);
     iw.value = Math.round(bw * k / 32) * 32; ih.value = Math.round(bh * k / 32) * 32; apply();
     toast('Размер ' + iw.value + '×' + ih.value + ': длинная сторона 2048');
-    if (st.engine === 'krea') toast('Krea 2 лучше всего работает около 1 МП: для неё надёжнее эскиз и потом «Увеличить до 2К» в Библиотеке');
+    if (st.engine === 'krea') toast('Krea 2 лучше всего работает около 1 МП: для неё надёжнее эскиз и потом «До 2К, мягко» в Библиотеке');
   });
   mark();
   rs.onclick = () => { iw.value = ih.value = ''; apply(); };

@@ -53,7 +53,7 @@ export const cwBox = (title, ws) => `<div class="cw-box"><div class="cw-bt">${es
   `<label class="cw-f${w.kind === 'combo' || w.multiline ? ' wide' : ''}"><span>${esc(w.name)}</span>${cwField(w)}</label>`).join('')}</div></div>`;
 export function cwRender() {
   try { cwRenderInner(); }
-  catch (e) { $('#cwBody').innerHTML = `<div class="note warn"><span>Не удалось показать форму этого workflow: ${esc(e.message || e)}. пришлите файл comfyui.log из папки данных (Настройки) вместе с файлом workflow.</span></div>`; }
+  catch (e) { $('#cwBody').innerHTML = `<div class="note warn"><span>Не удалось показать форму этого workflow: ${esc(e.message || e)}. На сам расчёт это не влияет - просто поля остались не показаны; что делал ComfyUI видно в журнале: «Настройки» → «Показать журнал».</span></div>`; }
 }
 export function cwRenderInner() {
   const r = CW.rep, W = r.widgets;

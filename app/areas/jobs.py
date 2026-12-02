@@ -359,7 +359,17 @@ class QueueMixin:
 
     def model_hint(self, mode, text):
         """After a ComfyUI error that smells like a wrong model file: say which models of this mode to check."""
-        if not re.search(r"shape|size|conv|dtype|mat1|mat2|cannot be|expected|mismatch|tensor|dimension|state_dict|missing key|unexpected key|invalid", text or "", re.I):
+        text = text or ""
+        # Маска шума - не дело человека: это форма, которую программа кладёт на латент. О модели
+        # здесь говорить бессмысленно, поэтому отвечаем отдельно и сразу.
+        if "noise_mask" in text.lower():
+            return ("\n\nПодсказка: ноде точной схемы «Экшн фильма» не подошла маска шума (noise_mask) - "
+                    "это не про файлы моделей: форма маски собирается программой. В этой сборке при прижатии "
+                    "голоса точная схема маску на звуковой поток не кладёт вовсе: голос модель слушает, а звук "
+                    "в ролике сочиняет сама. Если окно появилось всё же здесь - маска пришла из другого места: "
+                    "посмотрите журнал программы («Настройки» → «Показать журнал»), строки ноды SelfLift "
+                    "перед падением.")
+        if not re.search(r"shape|size|conv|dtype|mat1|mat2|cannot be|expected|mismatch|tensor|dimension|state_dict|missing key|unexpected key|invalid", text, re.I):
             return ""
         roles = catalog.MODE_ROLES.get(mode, [])
         if not roles or not self.model_names:
@@ -375,8 +385,10 @@ class QueueMixin:
             if r not in bad:
                 lines.append(f"• «{catalog.ROLE_TITLES.get(r, r)}»: вы выбирали файл вручную, это "
                              f"{self.model_names[r].replace('/', chr(92)).split(chr(92))[-1]}. Проверьте его.")
-        lines.append("Откройте «Настройки» и для нужной строки нажмите «Заменить…», выберите файл «как по умолчанию» или тот, "
-                     "что указан в подсказке строки. Если непонятно, нажмите «Отчёт для разработчика» и пришлите файл.")
+        # Окно «Внимание» - единственное, что человек видит; обещать в нём кнопку, которой нет, нельзя.
+        lines.append("Откройте «Настройки»: у нужной строки нажмите «Заменить…» (если файла нет - «Указать файл…») "
+                     "и выберите в списке «как по умолчанию» или файл со словами из подсказки. "
+                     "Что происходило во время расчёта - видно в журнале: «Настройки» → «Показать журнал».")
         return "\n".join(lines)
 
     def load_queue(self):

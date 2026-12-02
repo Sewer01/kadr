@@ -1470,6 +1470,7 @@ def action_part_graph(m, scenes, k, width, height, seed, images, loras, preview=
     heard, bed0, held = _heard_audio(g, audio, vocals, bed_file, ("14", "15", "16", "17"))
     hold = held   # прижатие может не состояться (куса голоса нет) - лесенка на стыке зависит от этого
     a_lat = [new, 1]   # звук сочиняет модель: латент чистый, как когда общего файла нет
+    amask = None       # форма нулевой маски звукового потока: нужна для честной строки в журнал
     if audio:
         # прижатый латент режется из того, что слушает модель (heard), фон - из дорожки выше (bed0)
         src, at = (heard if held else bed0), float(audio_at)
@@ -1486,11 +1487,27 @@ def action_part_graph(m, scenes, k, width, height, seed, images, loras, preview=
             if rep:
                 bed, bed_at, bed_len = rep, bed_at % float(audio_dur), 0.0
         hold = held
-        if held:   # прижатие звукового латента - общее со всеми студиями (`_held_audio_latent`);
+        amask = None   # какую нулевую маску держит звуковой поток (для честной строки в журнал)
+        if held and faithful:
+            # Точная схема держать звуковой поток НЕ умеет, и маска AV-латента ей противопоказана.
+            # `LTXVConcatAVLatent` (comfy_extras/nodes_lt.py:960-965) кладёт маски картинки и звука
+            # вложенным tensor, а поток без маски получает `ones_like(латент)` - то есть маску с 24
+            # каналами вместо одного. `_validate_latent_input` comfyui-SelfLift/nodes.py:129-139
+            # принимает только одну форму [B,H,W]/[B,1,H,W]/[B,1,T,H,W] - отсюда окно «Сцена 1 из 6 не
+            # получилась: noise_mask must have shape» (comfyui.log:17337, nodes.py:139). Даже если
+            # форму починить, узел для звукового потока всё равно подставляет единицы
+            # (nodes.py:286-290), то есть сочиняет звук заново, а маска вместе с highres_tiling
+            # отвергается прямо (nodes.py:242-243). Поэтому маску здесь не вешаем вовсе и говорим
+            # человеку правду: прижатие работает в обычной схеме и в схеме «как в Видеостудии».
+            hold = False   # звук сочиняется - лесенка на стыках ему нужна, как без файла
+            notes.append("точную схему не прижимаем: голос модель слушает, но звук в ролике сочиняет "
+                         "сама (маска звукового потока этой схеме не подходит)")
+        elif held:   # прижатие звукового латента - общее со всеми студиями (`_held_audio_latent`);
             # прижатый латент был причиной того, что в фильме играла одна музыка
             lat = _held_audio_latent(add, src, at, total, ["6", 0], src_len=src_len, loop=loop, notes=notes)
             if lat:
                 a_lat = lat
+                amask = (1, 1, 2, _audio_tokens(total))
             else:
                 hold = False   # куска нет: латент чистый, лесенка на стыке снова нужна сочинённому звуку
     stages = {}
@@ -1517,6 +1534,12 @@ def action_part_graph(m, scenes, k, width, height, seed, images, loras, preview=
         else:
             v_lat = [add("SetLatentNoiseMask", samples=[cut2, 0], mask=[vmask, 0]), 0]
         stages.update({n: "encode" for n in (old_full, old_low)})
+    # честная строка о том, что легло на латент сэмплера: по ней в журнале и видно, почему сцена
+    # звучит так, а не иначе (в точной схеме маски нет вовсе - её узел не переваривает)
+    if audio:
+        notes.append("маска сцены: " + ("нет - латент сочиняется целиком (точная схема)" if faithful else
+                                        (("звук прижат %s" % (amask,)) if amask else "звука из файла не хватает - латент чистый")
+                                        + (", картинка держит %d первых кадров стыка" % ov if cont else "")))
     lat = add("LTXVConcatAVLatent", video_latent=v_lat, audio_latent=a_lat)
     noise = add("RandomNoise", noise_seed=seed + 100 * k)
     if faithful:

@@ -603,7 +603,7 @@ import { qAdd } from './queue.js';
       MT.cuts[i] = v >= full - 0.05 ? null : v; render();
     }
   });
-  window.montageLoad = ids => { MT.ids = ids.slice(); MT.cuts = ids.map(() => null); MT.ins = ids.map(() => 0); render(); const st = $('.mt-status', root); st.textContent = 'Сцены из Видеостудии уже стоят по порядку. Нажмите «Склеить»: готовый ролик появится справа и в Библиотеке.'; };
+  window.montageLoad = ids => { MT.ids = ids.slice(); MT.cuts = ids.map(() => null); MT.ins = ids.map(() => 0); render(); const st = $('.mt-status', root); st.textContent = 'Сцены из Видеостудии уже стоят по порядку. Нажмите «Сохранить»: готовый ролик появится справа и в Библиотеке.'; };
   $('.mt-pc', root).onclick = () => $('.mt-file', root).click();
   $('.mt-file', root).onchange = async e => {
     const files = [...e.target.files]; e.target.value = '';
