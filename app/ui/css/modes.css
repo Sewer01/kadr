@@ -59,8 +59,8 @@
    --line-2 есть и в светлой, и в тёмной теме: разделитель виден в обеих. */
 .sc-tag-sep{width:2px;height:18px;border-radius:2px;background:var(--line-2);flex:0 0 auto;margin:0 2px 0 4px}
 
-/* Слова своего участка трека - поле на карточке сцены клипа. Показывается только тогда,
-   когда слова есть: пустое поле под каждой сценой было бы лишней строкой. */
+/* Слова своего участка трека - поле на карточке сцены. В клипе оно видно всегда (свои
+   карточные флаги пения сняты), в киностудиях - при включённом «Рот открывается под <Audio 1>». */
 .sc-seg{margin-top:6px}
 .sc-seg textarea{width:100%;margin-top:4px;font-size:12.5px;line-height:1.4;field-sizing:fixed;height:calc(2.8em + 10px);min-height:0;overflow-y:auto;resize:vertical}
 .sc-seg[hidden]{display:none}
@@ -70,6 +70,14 @@
 .sc-seg-wi{display:flex;gap:6px;align-items:flex-start;margin-top:7px;font-size:12.5px;line-height:1.35;cursor:pointer}
 .sc-seg-wi input{flex:none;margin:2px 0 0}
 .sc-seg-wi-st{margin-top:3px;font-size:12px;line-height:1.45}
+/* Ряд пробы размера сцены («Попробовать только эту сцену в другом размере»). Разницу давали
+   сами правила: .btn в base.css задаёт padding:11px 16px без высоты (с бордером выходит
+   ~40px), а select .sc-tq правил не имел вовсе и оставался нативным (~24px). Теперь у обоих
+   одной правилом высота 34px - столько же, сколько у кнопок ряда .sc-act; селект одет в
+   те же рамки, что и остальные поля карточки. */
+.sc-tst select.sc-tq,.sc-tst .btn.sc-tbtn{height:34px;box-sizing:border-box}
+.sc-tst select.sc-tq{background:var(--surface-2);border:1px solid var(--line-2);border-radius:11px;color:var(--text);padding:0 10px;font-size:13px}
+.sc-tst .btn.sc-tbtn{padding:0 16px;display:inline-flex;align-items:center;line-height:1}
 
 .sc-sec{flex:0 0 auto;min-width:40px;font-size:13.5px;font-weight:700;color:var(--text);white-space:nowrap}
 
@@ -639,18 +647,15 @@
 .cl-wave{width:100%;height:56px;display:block;border-radius:8px;background:var(--surface-2);cursor:crosshair;margin:2px 0 6px}
 .cl-wave[hidden]{display:none}
 .cl-wave-hint{font-size:12px;margin-bottom:6px}
-/* Подсказка про флаги пения и «Сцены по треку» осталась в карточке «Аудио», хотя сами
-   они уехали в «Сценарий»: строка обязана быть читаемой и не спорить с волной. */
+/* Подсказка про слова трека и «Сцены по треку» живёт в карточке «Аудио», хотя сама
+   кнопка уехала в «Сценарий»: строка обязана быть читаемой и не спорить с волной. */
 .cl-flagshint{font-size:12px;line-height:1.45;margin:0 0 6px}
-/* Флаги пения в карточке «Сценарий»: второй ряд под кнопками окна. flex-wrap держит
-   их в одну строку, а при узкой панели переносит целиком - ни один флаг не лезет
-   ни на кнопки, ни на подпись под ними. */
+/* Флаг держания голоса в карточке «Сценарий» (Киностудия и «Экшн фильм»): второй ряд под
+   кнопками окна. flex-wrap держит его в одну строку, а при узкой панели переносит целиком -
+   он не лезет ни на кнопки, ни на подпись под ними. */
 .sr-flags{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;margin-top:8px}
 .sr-flag{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;white-space:nowrap}
 .sr-flag input{flex:none;margin:0}
-/* Нижний флаг без верхнего не живой: не залит, не кликабелен, и в подсказке сказано, почему. */
-.sr-flag.off{opacity:.55;cursor:not-allowed}
-.sr-flag.off input{pointer-events:none}
 .sr-flag-cap{margin:4px 0 0;font-size:12px;line-height:1.45}
 /* Имя фонового трека - в шапке карточки «Аудио»: карточка свёрнута, и человек должен
    видеть, какой трек в ней лежит. В раскрытом виде плашка не нужна - строка файла на месте. */
