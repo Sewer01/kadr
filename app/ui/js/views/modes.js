@@ -1519,7 +1519,7 @@ export function makeRefMode(cfg) {
      переключатель, «танцует» - независимый включатель. Внутренние ключи (sing, dance, inst)
      не переименовываем: они лежат в сохранённых проектах. */
   const SC_TAGS = [{ id: 'sing', name: 'поёт', tip: 'Персонаж поёт под голос: губы попадают в слова' },
-    { id: 'inst', name: 'проигрыш', tip: 'Музыка без голоса: персонаж не поёт и не говорит' },
+    { id: 'inst', name: 'проигрыш', tip: 'Музыка без голоса: персонаж не поёт и не говорит, рот закрыт. Слова этой сцены в модель не уходят - даже если флаг «Слова <Audio 1> этой сцены, только для информации» выключен, а голос трека на это время не держится' },
     { id: 'dance', name: 'танцует', tip: 'Персонаж танцует под ритм музыки' }];
   /* Что метка дописывает к тексту сцены. Строки английские: видеомодель читает промпт
      по-английски, русскими остаются только подписи кнопок для человека. */
@@ -1573,13 +1573,19 @@ export function makeRefMode(cfg) {
     const perScene = root._mode === 'parts';           // прижатие на ОДНУ сцену возможно только в «По частях»
     /* hold === null - прижатие не трогает сцену: в «Весь ролик» поле vocals одно на весь
        запрос, и там в клипе его решают флаги всех сцен вместе (см. сборку FormData), а в
-       студиях - карточный флаг. */
-    return { card, info, live, perScene, send: card && !info,
-      hold: card && perScene ? (info && live) : null };
+       студиях - карточный флаг.
+       Метка сцены «проигрыш» (inst) стоит НАД обоими флагами: в проигрыше персонаж не поёт
+       и не говорит, поэтому слова в модель не идут (send) и голос трека не держится (hold) -
+       иначе прижатие само открывало ей рот, чего человек меткой и не просил. */
+    return { card, info, live, perScene, inst: tagOn(c, 'inst'), send: card && !info && !tagOn(c, 'inst'),
+      hold: card && perScene ? (info && live && !tagOn(c, 'inst')) : null };
   };
   /* Строка, которая честно говорит, что случится с этой сценой. Её читает карточка и её
      же печатает журнал пуска. */
   const wPlanText = pl => !pl.card ? ''
+    : pl.inst ? 'метка «проигрыш»: слова в модель НЕ уходят, рот под аудио 1 не открывается'
+      + (!pl.live ? ' · аудио 1 в запрос и так не едет'
+        : !pl.perScene ? ' · прижатие на одну сцену работает в режиме «По частям»; сейчас «Весь ролик» - рот закроет общий флаг' : '')
     : (pl.info
       ? 'слова из поля в модель НЕ уходят - сцена поёт под аудио 1'
       : 'слова из поля уходят в модель репликой <d>')
@@ -1590,6 +1596,34 @@ export function makeRefMode(cfg) {
   /* Подпись под полем слов зависит от режима пуска, карточного флага и от того, едет ли
      аудио 1: перевешаем её на каждой такой перемене, иначе она начнёт врать. */
   root._wRepaint = () => { try { $$('.sc', root).forEach(cc => cc._paintSegWords && cc._paintSegWords()); } catch (e) { } };
+  /* Распознавание слов (своего куска трека в клипе, аудио 1 в студиях) идёт минутами, а
+     на экране было тихо: человек не видел ни хода, ни причины и успевал запустить сцену без
+     слов. Теперь: строка о ходе рядом с кнопками пуска, сами кнопки на это время блокированы,
+     а наведение говорит, что происходит и когда можно будет. */
+  root._wBusyTip = () => 'Идёт распознавание слов: ' + (root._wRunTxt || 'слушаю куски аудио')
+    + '. Запуск генерации на это время заблокирован, чтобы сцена не ушла без слов.';
+  root._wBusyBlock = () => {
+    if (!root._wordsBusy && !root._scBusy) return false;
+    toast(root._wBusyTip()); return true;
+  };
+  root._wBusyPaint = () => {
+    const busy = !!(root._wordsBusy || root._scBusy);
+    [$('.lm-chain', root), $('.lm-final', root), $('.go', root)].concat($$('.sc-do', root), $$('.sc-redogo', root))
+      .forEach(b => {
+        if (!b) return;
+        if (busy) {
+          if (b.dataset.wHold !== '1') { b.dataset.wHold = '1'; b.dataset.wDis = b.disabled ? '1' : ''; b.dataset.wTip = b.title || ''; }
+          b.disabled = true; b.title = root._wBusyTip();
+        } else if (b.dataset.wHold === '1') {
+          b.disabled = b.dataset.wDis === '1'; b.title = b.dataset.wTip || '';
+          ['wHold', 'wDis', 'wTip'].forEach(k => delete b.dataset[k]);
+        }
+      });
+    const h = $('.lm-wrun', root);
+    if (h) { h.hidden = !busy; h.textContent = busy ? (root._wRunTxt || 'Идёт распознавание слов…')
+      + ' - запуск генерации сцен на это время блокирован.' : ''; }
+  };
+  root._wRunSay = t => { root._wRunTxt = t || ''; root._wBusyPaint(); };
   const tagTxt = (c, txt) => {
     if (!txt || !c._tags || !c._tags.size) return txt;
     const line = SC_TAGS.filter(t => tagOn(c, t.id)).map(t => SC_TAG_TXT[t.id]).join(' ');
@@ -1620,6 +1654,7 @@ export function makeRefMode(cfg) {
       <div class="hint lm-mode-hint" style="margin-bottom:10px"></div>
       <div class="seg lm-base" style="margin-bottom:6px"><button type="button" data-b="own" class="on" title="Новые сцены - считать всё с нуля по вашим описаниям">Новые сцены</button><button type="button" data-b="cont" title="Продолжить своё видео - берём конец вашего файла, и сцена идёт дальше от него">Продолжить видео</button></div>
       <div class="hint lm-base-hint" style="margin-bottom:10px"></div>
+      <div class="note lm-wrun" hidden style="margin-bottom:8px"></div>
       <button class="btn pri lm-chain" type="button" style="width:100%;padding:12px" title="Сцены считаются одна за другой сами: следующая запускается, когда предыдущая готова. Можно оставить компьютер на ночь: каждая сцена сохраняется в Библиотеку отдельным клипом.">Сделать все сцены</button>
       <button class="btn pri lm-final" type="button" hidden style="width:100%;padding:12px" title="Все сцены считаются заново с теми же текстами и тем же seed, но на 8 шагах: детали станут лучше. Один в один они не будут."> Всё готово? Сделать всё в хорошем качестве</button>
       <div class="note lm-src" hidden style="margin-bottom:10px"><span><b>Продолжаем готовое видео:</b> <span class="lm-srcname"></span>. Первая сцена продолжит его конец, как будто это была прошлая сцена.</span> <button class="btn lm-srcx" type="button" style="padding:2px 9px;margin-left:8px">Убрать</button></div>
@@ -1736,6 +1771,7 @@ export function makeRefMode(cfg) {
       const r = $('.lm-reset', root); if (r) r.hidden = !parts || !ready;
       const ch = $('.lm-chain', root); if (ch) { ch.textContent = 'Сделать все сцены'; }   // видимость блока кнопок правит root._memo - одним местом
       root._memo?.();   // the quality and the counting mode are said once, above the run buttons
+      root._wBusyPaint?.();   // перерисовка кнопок не должна снимать блокировку пуска на время распознавания
       $('.rm-preview', root)._syncLabel?.();   // and the button shows the scene you are on
       const lf = $('.lm-final', root);
       if (lf) {   // кнопка живёт в блоке запуска: её слот сохраняется, чтобы панель не ездила
@@ -1804,6 +1840,7 @@ export function makeRefMode(cfg) {
     };
     root._chainNext = chainNext;
     $('.lm-chain', root).onclick = () => {
+      if (root._wBusyBlock()) return;   // слова ещё слушаются: цепочка ушла бы без слов
       if (root._mode !== 'parts') return;
       /* вторая тычка по той же кнопке не должна заводить второй заказ той же сцены */
       if (root._chainPart != null && QUEUE.some(j => j.mode === cfg.mode && (j.state === 'queued' || j.state === 'running'))) {
@@ -3224,6 +3261,7 @@ export function makeRefMode(cfg) {
       $('.sc-fresh', c).onchange = () => { c._done = null; recount(); };
       $('.sc-redogo', c).onclick = () => { const i = $$('.sc', root).indexOf(c); c._var = (c._var || 0) + 1; root._chainEnd = null; root._chainAll = null; root._chainPart = i; root._target = i; $('.go', $('.rm-preview', root)).click(); };
       $('.sc-do', c).onclick = () => {
+        if (root._wBusyBlock()) return;   // слова ещё слушаются: сцена ушла бы без слов
         const i = $$('.sc', root).indexOf(c), ready = readyUpTo();
         const active = QUEUE.some(j => j.mode === cfg.mode && (j.state === 'queued' || j.state === 'running'));
         if (!root._canGo(i)) {   // the previous scene is not ready
@@ -3962,7 +4000,7 @@ export function makeRefMode(cfg) {
           if (!todo.length) return;
           const nm = wkey(f), cache = wcache(nm);
           const last = spans.length ? ((spans[Math.min(spans.length - 1, all.length - 1)] || [0, 0])[1]) : 0;
-          root._wordsBusy = 1;
+          root._wordsBusy = 1; root._wBusyPaint?.();
           toast('Слушаю слова аудио 1 в ' + todo.length + ' сценах - по одному куску за разом; аудио до '
             + Math.round(last) + ' с, это ' + Math.max(1, Math.round(todo.length * 0.7))
             + '+ минут, страницу не закрывайте. В следующий раз слова возьмутся из памяти.');
@@ -3979,7 +4017,7 @@ export function makeRefMode(cfg) {
               if (root._save && !root._restoring) root._save();
               continue;
             }
-            sayW('Слушаю слова сцены ' + (i + 1) + ' из ' + all.length + ': аудио «' + (f.name || '') + '», ' + mmW(sp[0]) + '–' + mmW(b) + '…');
+            root._wRunSay?.('Слушаю слова сцены ' + (i + 1) + ' из ' + all.length); sayW('Слушаю слова сцены ' + (i + 1) + ' из ' + all.length + ': аудио «' + (f.name || '') + '», ' + mmW(sp[0]) + '–' + mmW(b) + '…');
             try {
               const j = await transcribeWav(wavSlice(buf, sp[0], b), 'auto');
               const w = String(j.text || '').trim();
@@ -3993,7 +4031,7 @@ export function makeRefMode(cfg) {
             c._paintSegWords?.(); c._paintTags?.();
             if (root._save && !root._restoring) root._save();
           }
-          root._wordsBusy = 0; sayW('');
+          root._wordsBusy = 0; root._wRunSay?.(''); sayW('');
           /* Одна честная строка в журнал: без неё «слов нет» и «слов не услышали» неразличимы. */
           noteMsg('студия ' + cfg.mode + ': слова аудио 1 (' + mmW(0) + '–' + mmW(last) + ') услышаны в ' + ok + ' сценах из '
             + todo.length + (bad ? ', в ' + bad + ' разобрать не удалось (' + first + ') - эти сцены пойдут без слов' : '')
@@ -4291,7 +4329,7 @@ export function makeRefMode(cfg) {
           catch (e) { toast('Трек не читается браузером: слова не слушаны'); return; }
           const nm = segKey(f), cache = segCache(nm);
           const last = spans.length ? ((spans[Math.min(spans.length - 1, all.length - 1)] || [0, 0])[1]) : 0;
-          root._wordsBusy = 1;
+          root._wordsBusy = 1; root._wBusyPaint?.();
           toast('Слушаю слова трека в ' + todo.length + ' сценах - по одному куску за разом; трек до '
             + Math.round(last) + ' с, это ' + Math.max(1, Math.round(todo.length * 0.7))
             + '+ минут, страницу не закрывайте. В следующий раз слова возьмутся из памяти.');
@@ -4306,7 +4344,7 @@ export function makeRefMode(cfg) {
               c._segWords = { a: sp[0], b: sp[1], lang: cc.lang || '', heard: cc.text ? 'word' : 'empty', words: cc.text };
               if (cc.text) ok++;
             } else {
-              cvHint.textContent = 'Слушаю слова сцены ' + (i + 1) + ' из ' + all.length + ': «' + (f.name || '') + '», ' + fmt(sp[0]) + '–' + fmt(b) + '…';
+              root._wRunSay?.('Слушаю слова сцены ' + (i + 1) + ' из ' + all.length); cvHint.textContent = 'Слушаю слова сцены ' + (i + 1) + ' из ' + all.length + ': «' + (f.name || '') + '», ' + fmt(sp[0]) + '–' + fmt(b) + '…';
               try {
                 const j = await transcribeWav(wavSlice(buf, sp[0], b), 'auto');
                 const w = String(j.text || '').trim();
@@ -4323,7 +4361,7 @@ export function makeRefMode(cfg) {
             c._paintSegWords?.(); c._paintTags?.();
             if (root._save && !root._restoring) root._save();
           }
-          root._wordsBusy = 0;
+          root._wordsBusy = 0; root._wRunSay?.('');
           cvHint.textContent = bad ? 'Слова трека: в ' + bad + ' сценах разобрать не удалось (' + first + ').'
             : ok ? 'Слова трека легли в поля ' + ok + ' сцен.' : 'Слов в этих кусках трека не услышано.';
           noteMsg('клип: слова своего куска трека (' + fmt(todo.length ? todo[0][2][0] : 0) + '–' + fmt(last) + ') услышаны и легли в поля '
@@ -4361,7 +4399,7 @@ export function makeRefMode(cfg) {
           const segs = cut.map(s => { const g = { sec: s.sec, a: acc, b: acc + s.sec, words: '', lang: '', heard: '', why: '' }; acc += s.sec; return g; });
           root._scPlan = segs.length;
           clipPaint();
-          root._scBusy = 1; bPlan.disabled = true;
+          root._scBusy = 1; bPlan.disabled = true; root._wRunSay?.('считаю сцены по треку и слушаю их слова');
           /* Сначала слушаем слова каждого участка, и только потом зовём Сценариста: без
            услышанных слов он пишет «видеоряд под музыку» и придумывает пение там, где проигрыш. */
           let heard = { ok: 0, bad: 0, why: '' };
@@ -4373,10 +4411,10 @@ export function makeRefMode(cfg) {
           }
           try {
             heard = await clipSegWords(segs, k => {
-              cvHint.textContent = 'Слушаю слова участка ' + k + ' из ' + segs.length + ' (' + fmt(segs[k - 1].a) + '–' + fmt(segs[k - 1].b) + ')…';
+              root._wRunSay?.('Слушаю слова участка ' + k + ' из ' + segs.length); cvHint.textContent = 'Слушаю слова участка ' + k + ' из ' + segs.length + ' (' + fmt(segs[k - 1].a) + '–' + fmt(segs[k - 1].b) + ')…';
             });
           } catch (e) {
-            root._scBusy = 0; bPlan.disabled = false;
+            root._scBusy = 0; bPlan.disabled = false; root._wRunSay?.('');
             cvHint.textContent = 'Слова участков не дослушаны: ' + ((e && e.message) || e) + '.';
             toast('Слова участков не дослушаны: ' + ((e && e.message) || e) + '. Сцены можно написать обычной кнопкой «Новый сценарий».');
             return null;
@@ -4434,7 +4472,7 @@ export function makeRefMode(cfg) {
             const back = g0 && String(g0.textContent || '') === was0 && Date.now() - tRun > 2000;
             if (!g0 || back || Date.now() - tRun > 900000) {
               clearInterval(tick);
-              root._scBusy = 0; bPlan.disabled = false;
+              root._scBusy = 0; bPlan.disabled = false; root._wRunSay?.('');
               cvHint.textContent = 'Сцены от Сценариста должны лежать в карточке «Сцены»: у каждой в шапке - её участок трека. Чего-то нет - посмотрите чат Сценариста: его ответ там.';
             }
           }, 800);
@@ -5230,6 +5268,7 @@ export function makeRefMode(cfg) {
     vidLoop: cfg.scenes ? () => !!(root._vloop && root._vloop()) : null,   // «Зациклить видео» рядом с кнопками очистки
     singleScene: () => cfg.scenes && root._mode === 'parts' && root._chainPart == null,
     chainLive: () => cfg.scenes && root._chainPart != null,   // цепочка идёт: окно про предупреждения не ставит сборку на каждую сцену
+    busyBlock: () => !!(root._wBusyBlock && root._wBusyBlock()),   // слушаем слова аудио: пуск не проходит, причина - в подсказке кнопки
     goLabel: () => !cfg.scenes ? 'Сгенерировать' : root._mode === 'parts'
       ? `Сделать сцену ${root._sel + 1}` : 'Сгенерировать видеоролик',   // the number follows the scene you picked
     extraLabel: cfg.stepsUI || cfg.swap || cfg.scenes ? 'Шаги' : 'Схема',
@@ -5466,7 +5505,7 @@ export function makeRefMode(cfg) {
                  поэтому раньше они оставались только в чате. Своё аудио сцены решается
                  тем же, что и слова поля: в клипе - флагом самой сцены, в студиях -
                  карточным флагом «Рот открывается под <Audio 1>». */
-              const ownSend = cfg.clipScenes ? p0.send : cardSing;
+              const ownSend = cfg.clipScenes ? p0.send : (cardSing && !p0.inst);
               const g0 = c._segWords, w0 = String((g0 || {}).words || '').trim();
               (c._auds || []).forEach((f, j) => {
                 if (!f) return;
@@ -5483,7 +5522,11 @@ export function makeRefMode(cfg) {
               }
               /* Честная строка в журнал по сцене этого пуска: слова те же, что под
                  чекбоксом на карточке, и то же решение, что легло в FormData. */
-              if (only === i || only < 0) wlog.push('сцена ' + (i + 1) + ': ' + (w0
+              if (only === i || only < 0) wlog.push('сцена ' + (i + 1) + ': ' + (p0.inst
+                ? 'метка «проигрыш»: слов в модели нет, рот под аудио 1 не открывается'
+                + (!p0.live ? ' (аудио 1 в запрос не едет)'
+                  : !p0.perScene ? ' (в режиме «Весь ролик» прижатие общее: рот закроет общий флаг, не метка)' : '')
+                : (w0
                 ? (p0.send
                   ? 'слова уходят в модель репликой'
                     + (p0.live && p0.perScene ? ' (прижатие голоса трека для этой сцены не ставится)'
@@ -5493,7 +5536,7 @@ export function makeRefMode(cfg) {
                     + (!p0.card ? ' · поля слов нет: карточный флаг «Рот открывается под <Audio 1>» выключен'
                       : !p0.live ? ' · прижатие голоса не ставится: аудио 1 в запрос не едет'
                         : !p0.perScene ? ' · прижатие голоса на одну сцену работает в режиме «По частям», сейчас оно общее для ролика' : ''))
-                : 'слов в поле нет - реплики нет' + (p0.card && p0.info ? ', сцена поёт под аудио 1' : '')));
+                : 'слов в поле нет - реплики нет' + (p0.card && p0.info ? ', сцена поёт под аудио 1' : ''))));
               if (add.length || tags.length) {
                 /* Order matters, and getting it wrong destroyed the lyric: the music field reaches to
                    the end of its line, so writing the sung line onto that same line made the rewrite
