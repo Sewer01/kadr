@@ -1015,7 +1015,7 @@ def _bed_under_model(add, bed_src, at, dur, model_audio, stages, db=MUSIC_BG_DB,
         # музыки, и удержать рот закрытым текстом не выходит. Узлы звука модели остаются
         # в графе невостребованными: ComfyUI их не считает. Подтяжка та же, что у смеси
         # сцены с голосом, иначе уровень трека прыгал бы на стыке сцен.
-        one = add("AudioAdjustVolume", audio=piece, volume=MIX_TRIM_DB)
+        one = add("AudioAdjustVolume", audio=[piece, 0], volume=MIX_TRIM_DB)
         if stages is not None:
             stages[one] = mark or "decode"
         return [one, 0]
