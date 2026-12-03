@@ -1540,7 +1540,7 @@ def action_part_graph(m, scenes, k, width, height, seed, images, loras, preview=
     if audio:
         notes.append("маска сцены: " + ("нет - латент сочиняется целиком (точная схема)" if faithful else
                                         (("звук прижат %s" % (amask,)) if amask else
-                                         ("голос не держится (флаг выключен или на сцене «проигрыш»): латент сочиняется, трек играет фоном"
+                                         ("голос не держится (флаг выключен или на сцене с погашенной «поёт»): латент сочиняется, трек играет фоном"
                                           if not vocals else "звука из файла не хватает - латент чистый"))
                                         + (", картинка держит %d первых кадров стыка" % ov if cont else "")))
     lat = add("LTXVConcatAVLatent", video_latent=v_lat, audio_latent=a_lat)
