@@ -1519,6 +1519,7 @@ export function makeRefMode(cfg) {
   // (a long chain of continuations wears the picture out; a new shot is built from the references again, so the quality stays the same)
   const MAX_CHAIN = 3;
   const freshAt = () => { let run = 0; return $$('.sc', root).map((c, i) => { if (!i) { run = 0; return false; } const hand = !!$('.sc-fresh', c)?.checked; if (hand || run >= MAX_CHAIN) { run = 0; return true; } run++; return false; }); };
+  root._freshAt = freshAt;   // журнал пуска читает настоящую смену плана, а не только галку: автоматическую было не видно
   /* Метка сцены: что в ней происходит. Кнопки две: «поёт» и «танцует», обе - независимые
      включатели. Отдельной кнопки «проигрыш» больше нет: её смысл несёт ВЫКЛЮЧЕННАЯ «поёт» -
      персонаж не поёт и не говорит, слова сцены в модель не уходят, голос трека на это время
@@ -5494,7 +5495,11 @@ export function makeRefMode(cfg) {
                 + ` · общих фото ${shm} · звук: ${(pl.files || []).filter(Boolean).map(f => f.name).join(', ') || 'нет'}`
                 + ' · ' + (k0 === 0 && !root._src ? 'первый план, ни от чего не продолжает'
                   : k0 === 0 ? 'продолжает выбранное видео'
-                    : ((pc.querySelector('.sc-fresh') || {}).checked ? 'новый план, не продолжает' : 'продолжает клип сцены ' + k0))
+                    : ((pc.querySelector('.sc-fresh') || {}).checked
+                      ? 'новый план по моей галке, не продолжает'
+                      : (root._freshAt && root._freshAt()[k0])
+                        ? 'новый план автоматом (после трёх продолжений): герой с последнего кадра предыдущей сцены'
+                        : 'продолжает клип сцены ' + k0))
                 + ` · ${$('input[type=range]', pc).value} с`
                 + ' · слова ' + (cfg.clipScenes ? 'участка:' : 'аудио 1:') + ' ' + (() => {
                     if (!sw0) return 'нет';

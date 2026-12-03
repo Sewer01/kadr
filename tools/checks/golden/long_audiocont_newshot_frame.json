@@ -917,6 +917,51 @@
    }
   },
   "263": {
+   "class_type": "LTXVSeparateAVLatent",
+   "inputs": {
+    "av_latent": [
+     "230",
+     1
+    ]
+   }
+  },
+  "264": {
+   "class_type": "LatentCut",
+   "inputs": {
+    "amount": 1,
+    "dim": "t",
+    "index": -1,
+    "samples": [
+     "263",
+     0
+    ]
+   }
+  },
+  "265": {
+   "class_type": "VAEDecode",
+   "inputs": {
+    "samples": [
+     "264",
+     0
+    ],
+    "vae": [
+     "6",
+     0
+    ]
+   }
+  },
+  "266": {
+   "class_type": "ImageFromBatch",
+   "inputs": {
+    "batch_index": 0,
+    "image": [
+     "265",
+     0
+    ],
+    "length": 1
+   }
+  },
+  "267": {
    "class_type": "MiniMaxH3ReferenceToVideo",
    "inputs": {
     "audio_vae": [
@@ -929,7 +974,7 @@
     ],
     "height": 640,
     "length": 158,
-    "prompt": "приземление, <Picture 3> крупно",
+    "prompt": "приземление, <Picture 3> крупно The last reference picture is the last frame of the previous shot: the same person, keep the face, hair and clothes identical to it.",
     "ref_image_size": "match",
     "ref_images.ref_image_0": [
      "1020",
@@ -947,6 +992,10 @@
      "1023",
      0
     ],
+    "ref_images.ref_image_4": [
+     "266",
+     0
+    ],
     "vae": [
      "6",
      0
@@ -954,39 +1003,39 @@
     "width": 1152
    }
   },
-  "264": {
+  "268": {
    "class_type": "LTXVSeparateAVLatent",
    "inputs": {
     "av_latent": [
-     "263",
+     "267",
      1
     ]
    }
   },
-  "265": {
+  "269": {
    "class_type": "LTXVConcatAVLatent",
    "inputs": {
     "audio_latent": [
-     "264",
+     "268",
      1
     ],
     "video_latent": [
-     "264",
+     "268",
      0
     ]
    }
   },
-  "266": {
+  "270": {
    "class_type": "RandomNoise",
    "inputs": {
     "noise_seed": 20261321
    }
   },
-  "267": {
+  "271": {
    "class_type": "BasicGuider",
    "inputs": {
     "conditioning": [
-     "263",
+     "267",
      0
     ],
     "model": [
@@ -995,19 +1044,19 @@
     ]
    }
   },
-  "268": {
+  "272": {
    "class_type": "SamplerCustomAdvanced",
    "inputs": {
     "guider": [
-     "267",
+     "271",
      0
     ],
     "latent_image": [
-     "265",
+     "269",
      0
     ],
     "noise": [
-     "266",
+     "270",
      0
     ],
     "sampler": [
@@ -1020,11 +1069,11 @@
     ]
    }
   },
-  "269": {
+  "273": {
    "class_type": "VAEDecode",
    "inputs": {
     "samples": [
-     "268",
+     "272",
      1
     ],
     "vae": [
@@ -1033,7 +1082,7 @@
     ]
    }
   },
-  "270": {
+  "274": {
    "class_type": "ImageFromBatch",
    "inputs": {
     "batch_index": 0,
@@ -1044,24 +1093,24 @@
     "length": 243
    }
   },
-  "271": {
+  "275": {
    "class_type": "ImageBatch",
    "inputs": {
     "image1": [
-     "270",
+     "274",
      0
     ],
     "image2": [
-     "269",
+     "273",
      0
     ]
    }
   },
-  "272": {
+  "276": {
    "class_type": "VAEDecodeAudio",
    "inputs": {
     "samples": [
-     "268",
+     "272",
      1
     ],
     "vae": [
@@ -1070,7 +1119,7 @@
     ]
    }
   },
-  "273": {
+  "277": {
    "class_type": "TrimAudioDuration",
    "inputs": {
     "audio": [
@@ -1081,68 +1130,26 @@
     "start_index": 0.0
    }
   },
-  "274": {
+  "278": {
    "class_type": "TrimAudioDuration",
    "inputs": {
     "audio": [
-     "273",
+     "277",
      0
     ],
     "duration": 9.925,
     "start_index": 0.0
    }
   },
-  "275": {
+  "279": {
    "class_type": "TrimAudioDuration",
-   "inputs": {
-    "audio": [
-     "273",
-     0
-    ],
-    "duration": 0.05,
-    "start_index": 9.925
-   }
-  },
-  "276": {
-   "class_type": "AudioAdjustVolume",
-   "inputs": {
-    "audio": [
-     "275",
-     0
-    ],
-    "volume": -4
-   }
-  },
-  "277": {
-   "class_type": "TrimAudioDuration",
-   "inputs": {
-    "audio": [
-     "273",
-     0
-    ],
-    "duration": 0.05,
-    "start_index": 9.975
-   }
-  },
-  "278": {
-   "class_type": "AudioAdjustVolume",
    "inputs": {
     "audio": [
      "277",
      0
     ],
-    "volume": -9
-   }
-  },
-  "279": {
-   "class_type": "TrimAudioDuration",
-   "inputs": {
-    "audio": [
-     "273",
-     0
-    ],
     "duration": 0.05,
-    "start_index": 10.025
+    "start_index": 9.925
    }
   },
   "280": {
@@ -1152,18 +1159,18 @@
      "279",
      0
     ],
-    "volume": -18
+    "volume": -4
    }
   },
   "281": {
    "class_type": "TrimAudioDuration",
    "inputs": {
     "audio": [
-     "273",
+     "277",
      0
     ],
     "duration": 0.05,
-    "start_index": 10.075
+    "start_index": 9.975
    }
   },
   "282": {
@@ -1173,42 +1180,56 @@
      "281",
      0
     ],
-    "volume": -40
+    "volume": -9
    }
   },
   "283": {
-   "class_type": "AudioConcat",
+   "class_type": "TrimAudioDuration",
    "inputs": {
-    "audio1": [
-     "274",
+    "audio": [
+     "277",
      0
     ],
-    "audio2": [
-     "276",
-     0
-    ],
-    "direction": "after"
+    "duration": 0.05,
+    "start_index": 10.025
    }
   },
   "284": {
-   "class_type": "AudioConcat",
+   "class_type": "AudioAdjustVolume",
    "inputs": {
-    "audio1": [
+    "audio": [
      "283",
      0
     ],
-    "audio2": [
-     "278",
-     0
-    ],
-    "direction": "after"
+    "volume": -18
    }
   },
   "285": {
+   "class_type": "TrimAudioDuration",
+   "inputs": {
+    "audio": [
+     "277",
+     0
+    ],
+    "duration": 0.05,
+    "start_index": 10.075
+   }
+  },
+  "286": {
+   "class_type": "AudioAdjustVolume",
+   "inputs": {
+    "audio": [
+     "285",
+     0
+    ],
+    "volume": -40
+   }
+  },
+  "287": {
    "class_type": "AudioConcat",
    "inputs": {
     "audio1": [
-     "284",
+     "278",
      0
     ],
     "audio2": [
@@ -1218,11 +1239,11 @@
     "direction": "after"
    }
   },
-  "286": {
+  "288": {
    "class_type": "AudioConcat",
    "inputs": {
     "audio1": [
-     "285",
+     "287",
      0
     ],
     "audio2": [
@@ -1232,57 +1253,43 @@
     "direction": "after"
    }
   },
-  "287": {
-   "class_type": "TrimAudioDuration",
-   "inputs": {
-    "audio": [
-     "272",
-     0
-    ],
-    "duration": 0.05,
-    "start_index": 0.0
-   }
-  },
-  "288": {
-   "class_type": "AudioAdjustVolume",
-   "inputs": {
-    "audio": [
-     "287",
-     0
-    ],
-    "volume": -40
-   }
-  },
   "289": {
-   "class_type": "TrimAudioDuration",
+   "class_type": "AudioConcat",
    "inputs": {
-    "audio": [
-     "272",
+    "audio1": [
+     "288",
      0
     ],
-    "duration": 0.05,
-    "start_index": 0.05
+    "audio2": [
+     "284",
+     0
+    ],
+    "direction": "after"
    }
   },
   "290": {
-   "class_type": "AudioAdjustVolume",
+   "class_type": "AudioConcat",
    "inputs": {
-    "audio": [
+    "audio1": [
      "289",
      0
     ],
-    "volume": -18
+    "audio2": [
+     "286",
+     0
+    ],
+    "direction": "after"
    }
   },
   "291": {
    "class_type": "TrimAudioDuration",
    "inputs": {
     "audio": [
-     "272",
+     "276",
      0
     ],
     "duration": 0.05,
-    "start_index": 0.1
+    "start_index": 0.0
    }
   },
   "292": {
@@ -1292,18 +1299,18 @@
      "291",
      0
     ],
-    "volume": -9
+    "volume": -40
    }
   },
   "293": {
    "class_type": "TrimAudioDuration",
    "inputs": {
     "audio": [
-     "272",
+     "276",
      0
     ],
     "duration": 0.05,
-    "start_index": 0.15
+    "start_index": 0.05
    }
   },
   "294": {
@@ -1313,74 +1320,60 @@
      "293",
      0
     ],
-    "volume": -4
+    "volume": -18
    }
   },
   "295": {
    "class_type": "TrimAudioDuration",
    "inputs": {
     "audio": [
-     "272",
+     "276",
+     0
+    ],
+    "duration": 0.05,
+    "start_index": 0.1
+   }
+  },
+  "296": {
+   "class_type": "AudioAdjustVolume",
+   "inputs": {
+    "audio": [
+     "295",
+     0
+    ],
+    "volume": -9
+   }
+  },
+  "297": {
+   "class_type": "TrimAudioDuration",
+   "inputs": {
+    "audio": [
+     "276",
+     0
+    ],
+    "duration": 0.05,
+    "start_index": 0.15
+   }
+  },
+  "298": {
+   "class_type": "AudioAdjustVolume",
+   "inputs": {
+    "audio": [
+     "297",
+     0
+    ],
+    "volume": -4
+   }
+  },
+  "299": {
+   "class_type": "TrimAudioDuration",
+   "inputs": {
+    "audio": [
+     "276",
      0
     ],
     "duration": 6.383,
     "start_index": 0.2
-   }
-  },
-  "296": {
-   "class_type": "AudioConcat",
-   "inputs": {
-    "audio1": [
-     "288",
-     0
-    ],
-    "audio2": [
-     "290",
-     0
-    ],
-    "direction": "after"
-   }
-  },
-  "297": {
-   "class_type": "AudioConcat",
-   "inputs": {
-    "audio1": [
-     "296",
-     0
-    ],
-    "audio2": [
-     "292",
-     0
-    ],
-    "direction": "after"
-   }
-  },
-  "298": {
-   "class_type": "AudioConcat",
-   "inputs": {
-    "audio1": [
-     "297",
-     0
-    ],
-    "audio2": [
-     "294",
-     0
-    ],
-    "direction": "after"
-   }
-  },
-  "299": {
-   "class_type": "AudioConcat",
-   "inputs": {
-    "audio1": [
-     "298",
-     0
-    ],
-    "audio2": [
-     "295",
-     0
-    ],
-    "direction": "after"
    }
   },
   "3": {
@@ -1398,7 +1391,49 @@
    "class_type": "AudioConcat",
    "inputs": {
     "audio1": [
-     "286",
+     "292",
+     0
+    ],
+    "audio2": [
+     "294",
+     0
+    ],
+    "direction": "after"
+   }
+  },
+  "301": {
+   "class_type": "AudioConcat",
+   "inputs": {
+    "audio1": [
+     "300",
+     0
+    ],
+    "audio2": [
+     "296",
+     0
+    ],
+    "direction": "after"
+   }
+  },
+  "302": {
+   "class_type": "AudioConcat",
+   "inputs": {
+    "audio1": [
+     "301",
+     0
+    ],
+    "audio2": [
+     "298",
+     0
+    ],
+    "direction": "after"
+   }
+  },
+  "303": {
+   "class_type": "AudioConcat",
+   "inputs": {
+    "audio1": [
+     "302",
      0
     ],
     "audio2": [
@@ -1408,11 +1443,25 @@
     "direction": "after"
    }
   },
-  "301": {
+  "304": {
+   "class_type": "AudioConcat",
+   "inputs": {
+    "audio1": [
+     "290",
+     0
+    ],
+    "audio2": [
+     "303",
+     0
+    ],
+    "direction": "after"
+   }
+  },
+  "305": {
    "class_type": "CreateVideo",
    "inputs": {
     "audio": [
-     "300",
+     "304",
      0
     ],
     "bit_depth": "auto",
@@ -1420,50 +1469,50 @@
     "color_space": "sRGB",
     "fps": 24.0,
     "images": [
-     "271",
+     "275",
      0
     ]
    }
   },
-  "302": {
+  "306": {
    "class_type": "SaveVideo",
    "inputs": {
     "filename_prefix": "H3Workspace/long",
     "format": "auto",
     "format.codec": "auto",
     "video": [
-     "301",
+     "305",
      0
     ]
    }
   },
-  "303": {
+  "307": {
    "class_type": "LTXVSeparateAVLatent",
    "inputs": {
     "av_latent": [
-     "268",
+     "272",
      1
     ]
    }
   },
-  "304": {
+  "308": {
    "class_type": "LatentCut",
    "inputs": {
     "amount": 17,
     "dim": "t",
     "index": -17,
     "samples": [
-     "303",
+     "307",
      0
     ]
    }
   },
-  "305": {
+  "309": {
    "class_type": "SaveLatent",
    "inputs": {
     "filename_prefix": "H3Workspace/long_state",
     "samples": [
-     "304",
+     "308",
      0
     ]
    }
@@ -1528,16 +1577,19 @@
   "230": "sample",
   "231": "decode",
   "234": "decode",
-  "263": "encode",
-  "268": "sample",
-  "269": "decode",
-  "272": "decode",
+  "264": "encode",
+  "265": "encode",
+  "266": "encode",
+  "267": "encode",
+  "272": "sample",
+  "273": "decode",
+  "276": "decode",
   "3": "load",
-  "301": "save",
-  "302": "save",
-  "303": "save",
-  "304": "save",
   "305": "save",
+  "306": "save",
+  "307": "save",
+  "308": "save",
+  "309": "save",
   "4": "load",
   "5": "load",
   "6": "load",
@@ -1548,7 +1600,7 @@
    "map": {
     "206": 0,
     "230": 1,
-    "268": 2
+    "272": 2
    },
    "n": 3
   }

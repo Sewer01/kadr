@@ -432,7 +432,7 @@ class StudioMixin:
             self._long_run = run
             if not run or k >= len(scenes):
                 raise web.HTTPBadRequest(text="Неверный номер сцены")
-            state, cont = None, None
+            state, cont, face = None, None, None
             if k == 0 and (form.get("src_item") or files.get("srcvid")):
                 cont = await self.long_source(form.get("src_item"), files.get("srcvid"), scenes[0][1])
             if test:
@@ -449,6 +449,13 @@ class StudioMixin:
                     raise web.HTTPBadRequest(text=f"Сцена {k} сделана в формате {was}, а сейчас выбран {width}×{height}. "
                                                   "Верните прежний формат и качество или переделайте сцену 1 в новом.")
                 state = await self.upload_state(src, f"h3s_long_{run}_{k - 1}.latent")
+            elif k:
+                # новый план (галка «Сменить план здесь» или автоматическая смена после трёх
+                # продолжений): сцена не продолжает предыдущую, но её хвост всё равно нужен -
+                # с него берётся последний кадр, чтобы герой на новом плане не подменялся
+                src = LONG_DIR / run / f"state_{k - 1}{sfx}.latent"
+                if src.exists():
+                    face = await self.upload_state(src, f"h3s_face_{run}_{k - 1}.latent")
             if act:
                 # the same scene road on the action model: the LoRAs and the exact scheme are taken the
                 # way the single action mode takes them, so both doors agree
@@ -496,12 +503,13 @@ class StudioMixin:
                                                    dmad if draft else self.model_names["pika_lora"], self.custom_loras("clipsc" if getattr(self, "_studio_mode", "") == "clipsc" else "long"), ref_size, vocals, state,
                                                    await self.preview_opts(), cont, form.get("src_project") == "1", fresh, draft,
                                                    loop=form.get("music_loop") == "1", audio_dur=audio_dur,
-                                                   scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file, sing=sing, notes=audio_notes)
+                                                   scene_audios=sc_audios, bed_db=bed_db, bed_file=bed_file, sing=sing, notes=audio_notes, face=face)
             plan = wf.long_plan([sc[1] for sc in scenes], cont_first=bool(cont) or form.get("src_project") == "1", fresh=fresh)
             # трек короче сцены: правду - в плашку задания и в журнал, а не ошибку ComfyUI
             for n in audio_notes:
                 applog("звук сцены " + str(k + 1) + ": " + n)
             sub = (f"сцена {k + 1} из {len(scenes)}" + (" · музыка" if audio else " · звук от модели") + bed_say + sing_say
+                   + (" · новый план: герой с последнего кадра" if face else "")
                    + (" · " + "; ".join(audio_notes) if audio_notes else ""))
             return await self.queue(graph, stages, {
                 "mode": "actionsc" if act else ("clipsc" if getattr(self, "_studio_mode", "") == "clipsc" else "long"), "sub": sub + (" · черновик" if draft else f" · проба {width}×{height}" if test else ""), "prompt": scenes[k][0], "aspect": aspect, "q": quality,

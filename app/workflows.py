@@ -1043,6 +1043,28 @@ def _sample_scene(add, v_latent, a_latent, cond, model, seed_scene, sampler_id="
     return smp, add("VAEDecode", samples=[smp, 1], vae=video_vae)
 
 
+FACE_HINT = (" The last reference picture is the last frame of the previous shot: the same person, "
+             "keep the face, hair and clothes identical to it.")
+
+
+def _last_frame_of_prev(add, video_latent, video_vae=("6", 0), stages=None):
+    """Последний кадр предыдущей сцены как КАРТИНКА-РЕФЕРЕНС для нового плана.
+
+    Смена плана (галка «Сменить план здесь», и сама программа после трёх продолжений подряд)
+    строит кадр заново по фото героя - и человек выходил другой. Хвост латента предыдущей сцены
+    уже снят (он нужен для продолжений), поэтому режем из него последний латент-кадр, декодируем
+    одной картинкой и кладём ПОСЛЕДНЕЙ ссылкой к тексту сцены: лицо, причёска и одежда переходят
+    по кадру, а не рисуются по описанию. Номером он не участвует в `<Picture N>` - про него
+    говорит `FACE_HINT`.
+    """
+    one = add("LatentCut", samples=video_latent, dim="t", index=-1, amount=1)
+    dec = add("VAEDecode", samples=[one, 0], vae=video_vae)
+    fr = add("ImageFromBatch", image=[dec, 0], batch_index=0, length=1)
+    if stages is not None:
+        stages.update({one: "encode", dec: "encode", fr: "encode"})
+    return [fr, 0]
+
+
 def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pika=None, extra_loras=(), ref_size="match", vocals=None, preview=None, fresh=(), audio_cont=False, draft=False, frame=None, loop=False, audio_dur=0.0, scene_audios=(), bed_db=MUSIC_BG_DB, bed_file=None, sing="", notes=None):
     """Scenes [(prompt, seconds), ...] rendered one after another; every next scene continues the last second of the
     previous one (latent cut + noise mask), with the same reference pictures, and optionally follows a music track.
@@ -1081,12 +1103,21 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
         scene_aud = [x for x in (scene_audios[i] if i < len(scene_audios) else ()) if x][:3]
         prompt = scene_prompt(sc[0], images, own, frame, base=10 * (i + 1), auds=scene_aud)
         total, ov = p["total"], p["ov"]
+        face_img = None
+        if i and ov == 0 and prev_lat is not None and len(refs) < 9:
+            # новый план внутри одного фильма: лицо не рисовать по описанию, а взять последний
+            # кадр предыдущей сцены и положить его последней ссылкой - герой не подменяется
+            sep0 = add("LTXVSeparateAVLatent", av_latent=prev_lat)
+            face_img = _last_frame_of_prev(add, [sep0, 0], stages=stages)
+            prompt += FACE_HINT
         ref = add("MiniMaxH3ReferenceToVideo", clip=["5", 0], vae=["6", 0], audio_vae=["7", 0], prompt=prompt,
                   width=width, height=height, length=total, ref_image_size=ref_size)
         # files whose tag is absent from the text are still only references: the model applies a
         # reference where the prompt names it, and the numbering stays by place (2, 3, 4)
         own_a = [x for x in (scene_audios[i] if i < len(scene_audios) else ()) if x][:3]
         _refs(g, ref, refs, audios=own_a, base=1000 + 10 * i, abase=5000 + 4 * i, atrim=15)
+        if face_img is not None:
+            g[ref]["inputs"][f"ref_images.ref_image_{len(refs)}"] = face_img
         new = add("LTXVSeparateAVLatent", av_latent=[ref, 1])
         a_lat = [new, 1]   # звук сочиняет модель: латент чистый, как когда общего файла нет
         hold = held   # по этой сцене: прижатие может и не состояться, если куска голоса нет
@@ -1160,7 +1191,7 @@ LONG_STATE_TOKENS = 17   # latent tokens of the last second(s) of a scene that t
 
 def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start=0.0, pika=None, extra_loras=(),
                     ref_size="match", vocals=None, state=None, preview=None, src=None, cont_plan=False, fresh=(), draft=False, loop=False, audio_dur=0.0, scene_audios=(),
-                    bed_db=MUSIC_BG_DB, bed_file=None, sing="", notes=None):
+                    bed_db=MUSIC_BG_DB, bed_file=None, sing="", notes=None, face=None):
     """Scene number `k` (0-based) of the long video as its own job. Scene 0 starts fresh; scene k > 0 continues from the saved
     latent tail of scene k-1 (`state`, a .latent file in ComfyUI's input folder). The clip it saves has the overlap with the
     previous scene cut off, so the clips join end to end. Also saves the tail of its own latent for scene k+1.
@@ -1169,6 +1200,8 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
     трека (губы за словами песни), фоном играет минус; "track" - отделения голоса нет, держим весь
     трек и не кладём под него вторую копию. См. `_heard_audio`.
     `notes` - список честных строк о коротком треке (см. `_audio_piece`): показывать человеку.
+    `face` - для НОВОГО плана: файл хвоста латента предыдущей сцены; его последний кадр идёт
+    последней картинкой-референсом, чтобы на смене плана герой не подменялся (`_last_frame_of_prev`).
     """
     # модельная цепочка, предпросмотр и ноды сэмплера/расписания - общие на весь фильм и на одну сцену
     g, model = _long_base(m, pika, extra_loras, draft, preview)
@@ -1197,10 +1230,22 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
     own_a = [x for x in (scene_audios[k] if k < len(scene_audios) else ()) if x][:3]
     # the text speaks in this scene's decade, the node gets a gapless list: move the numbers onto it,
     # exactly as the whole-film path does - otherwise one-by-one rendering ignored the tags
+    face_img = None
+    if new_shot and face and len(refs) < 9:
+        # новый план снят с хвоста латента предыдущей сцены (`face`): последний её кадр идёт
+        # последней ссылкой, и лицо, причёска и одежда переходят по кадру, а не рисуются заново
+        lid = add("LoadLatent", latent=face)
+        stages[lid] = "load"
+        face_img = _last_frame_of_prev(add, [lid, 0], stages=stages)
+    part_prompt = scene_prompt(sc[0], images, own, None, base=10 * (k + 1), auds=own_a)
+    if face_img is not None:
+        part_prompt += FACE_HINT
     ref = add("MiniMaxH3ReferenceToVideo", clip=["5", 0], vae=["6", 0], audio_vae=["7", 0],
-              prompt=scene_prompt(sc[0], images, own, None, base=10 * (k + 1), auds=own_a),
+              prompt=part_prompt,
               width=width, height=height, length=total, ref_image_size=ref_size)
     _refs(g, ref, refs, audios=own_a, base=100, abase=5000, atrim=15)
+    if face_img is not None:
+        g[ref]["inputs"][f"ref_images.ref_image_{len(refs)}"] = face_img
     new = add("LTXVSeparateAVLatent", av_latent=[ref, 1])
     a_lat = [new, 1]   # звук сочиняет модель: латент чистый, как когда общего файла нет
     hold = held   # прижатие может и не состояться: куска голоса может не быть (трек короче сцены)
