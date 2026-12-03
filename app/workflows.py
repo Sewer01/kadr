@@ -985,7 +985,7 @@ def _join_noise_mask(add, lw, lh, t_ov, t_tot):
 
 
 def _bed_under_model(add, bed_src, at, dur, model_audio, stages, db=MUSIC_BG_DB, mark=None,
-                     src_len=0.0, loop=False, notes=None):
+                     src_len=0.0, loop=False, notes=None, only=False):
     """Дорожка человека ложится под звук модели - финальная сборка звуковой дорожки сцены.
 
     `bed_src` - дорожка фона (`_heard_audio`, а при повторе трека её зацикленная копия
@@ -1005,6 +1005,12 @@ def _bed_under_model(add, bed_src, at, dur, model_audio, stages, db=MUSIC_BG_DB,
     piece = add("TrimAudioDuration", audio=bed_src, start_index=at, duration=dur)
     if stages is not None and mark:
         stages[piece] = mark
+    if only:
+        # sing="bed" (Большой клип, «поёт» выключена): в фильме играет САМ трек, своей
+        # громкостью, а сочинённый моделью звук выбрасывается - иначе он звучит поверх
+        # музыки, и удержать рот закрытым текстом не выходит. Узлы звука модели остаются
+        # в графе невостребованными: ComfyUI их не считает.
+        return [piece, 0]
     return _audio_bed_mix(add, [piece, 0], model_audio, stages, db=db)
 
 
@@ -1140,7 +1146,7 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
         # из файла держит), а файл - фоном тише, иначе музыка забивает речь. Уровень фона берётся
         # с ползунка, а длину смеси задаёт звук модели, поэтому короткий трек не обрывает ролик.
         final_a = _bed_under_model(add, bed_used, bed_at, need, prev_aud, stages, bed_db,
-                                   src_len=bed_len, loop=loop, notes=notes)
+                                   src_len=bed_len, loop=loop, notes=notes, only=(sing == "bed"))
     else:
         final_a = prev_aud
     vid, save, sep2, tail, keep = _save_clip_and_state(add, prev_img, final_a, prev_lat, "H3Workspace/long")
@@ -1251,7 +1257,7 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
         # трек человека играет фоном тише (уровень с ползунка), звук модели (или удержанный голос) -
         # сверху и задаёт длину смеси, поэтому короткий трек не обрывает клип; речь слышна
         aud = _bed_under_model(add, srcb, round(a0, 3), round(clip_len / FPS, 3), aud, stages, bed_db,
-                               src_len=bed_len, loop=loop, notes=notes)
+                               src_len=bed_len, loop=loop, notes=notes, only=(sing == "bed"))
     vid, save, sep2, tail, keep = _save_clip_and_state(add, frames_out, aud, [smp, 1], "H3Workspace/long_part")
     stages.update({ref: "encode", smp: "sample", img: "decode", vid: "save", save: "save", sep2: "save", tail: "save", keep: "save"})
     stages["__scenes__"] = {"n": len(scenes), "map": {smp: k}}
