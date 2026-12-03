@@ -327,12 +327,17 @@ class StudioMixin:
         # идут за звуком. Интерфейс просит это полем sc_sing; чем именно держать, решается
         # ниже, когда видно, есть ли отделение голоса.
         sing_want = getattr(self, "_studio_mode", "") == "clipsc" and audio and form.get("sc_sing") == "1"
+        # Сцена Большого клипа с ВЫКЛЮЧЕННОЙ «поёт» - это прежний проигрыш: играет аудио 1,
+        # рот закрыт. Сочинять звук модели тут не нужно: держим подлинник трека целиком
+        # (как раздел «Клип», когда ему дают песню как есть), поэтому интерфейс просит это
+        # отдельным полем sc_bed, и только когда ни одна сцена не поёт и не говорит.
+        bed_want = getattr(self, "_studio_mode", "") == "clipsc" and audio and form.get("sc_bed") == "1"
         # Уровень музыки в готовом ролике берётся с ползунка (децибелы), а не захардкожен. С флагом
         # «выровнять громкость» фон берётся из ровной копии файла: положение ползунка тогда значит
         # одно и то же в тихом и в громком файле. Модель при этом слушает подлинный файл.
         bed_db = bed_level(form)
         bed_file, bed_note = None, ""
-        if audio and form.get("bed_norm") == "1" and not sing_want:
+        if audio and form.get("bed_norm") == "1" and not sing_want and not bed_want:
             # в поющей сцене фон - не трек (минус из разделения или сам удержанный трек),
             # поэтому ровная копия подлинника в расчёт не пойдёт: не гоняем ffmpeg зря
             got = (self._capture or {}).get("aud0")
@@ -381,9 +386,10 @@ class StudioMixin:
         # Чем поёт сцена: "vocal" - модель держит отделённый голос своего участка, фоном играет
         # минус (тот же узел отдаёт и инструменты); "track" - модели отделения в этом ComfyUI
         # нет, поэтому держим трек целиком, ровно как раздел «Клип», когда ему дают песню как есть.
-        sing = ("vocal" if vocals else "track") if sing_want else ""
+        sing = ("vocal" if vocals else "track") if sing_want else ("track" if bed_want else "")
         sing_say = (" · поёт: голос, фоном минус" if sing == "vocal"
-                    else " · поёт: держим трек целиком" if sing == "track" else "")
+                    else " · поёт: держим трек целиком" if sing_want
+                    else " · не поёт: играет аудио 1, рот закрыт" if bed_want else "")
         if "pika_lora" in {m["role"] for m in self.missing}:
             raise web.HTTPBadRequest(text="Файл Pika (pika_h3_flex_turbo_8step_hd_ref2va) не найден. Скачайте его в разделе «Настройки».")
         width, height = wf.resolution(aspect, quality, form)

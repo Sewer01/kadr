@@ -1592,7 +1592,7 @@ export function makeRefMode(cfg) {
   /* Строка, которая честно говорит, что случится с этой сценой. Её читает карточка и её
      же печатает журнал пуска. */
   const wPlanText = pl => !pl.card ? ''
-    : pl.inst ? '«поёт» выключена - сцена идёт проигрышем: слова в модель НЕ уходят, рот под аудио 1 не открывается'
+    : pl.inst ? '«поёт» выключена - сцена идёт проигрышем: слова в модель НЕ уходят, рот под аудио 1 не открывается, в ролике играет трек'
       + (!pl.live ? ' · аудио 1 в запрос и так не едет'
         : !pl.perScene ? ' · прижатие на одну сцену работает в режиме «По частям»; сейчас «Весь ролик» - рот закроет общий флаг' : '')
     : (pl.info
@@ -5551,7 +5551,7 @@ export function makeRefMode(cfg) {
               /* Честная строка в журнал по сцене этого пуска: слова те же, что под
                  чекбоксом на карточке, и то же решение, что легло в FormData. */
               if (only === i || only < 0) wlog.push('сцена ' + (i + 1) + ': ' + (p0.inst
-                ? '«поёт» выключена (проигрыш): слов в модели нет, рот под аудио 1 не открывается'
+                ? '«поёт» выключена (проигрыш): слов в модели нет, рот закрыт, в ролике играет трек'
                 + (!p0.live ? ' (аудио 1 в запрос не едет)'
                   : !p0.perScene ? ' (в режиме «Весь ролик» прижатие общее: рот закроет общий флаг, не метка)' : '')
                 : (w0
@@ -5588,13 +5588,21 @@ export function makeRefMode(cfg) {
              сцена - прижатие берём по её флагу; в «Весь ролик» прижатие на одну сцену
              невозможно, и поле остаётся карточным (об этом же говорит подпись под
              чекбоксом и строка в журнале пуска). */
-          let vocWish = null;
+          let vocWish = null, bedWish = false;
           try {
             const pkv = fd.get('part'), cc = pkv == null ? null : $$('.sc', root)[+pkv];
             if (cc) { const p0 = wPlan(cc); if (p0.hold !== null) vocWish = p0.hold; }
             /* «Весь ролик» в клипе: сцена одна не распоряжается общим прижатием - его решают
                флаги всех сцен вместе (хоть одна просит петь под аудио 1 - держим). */
             else if (cfg.clipScenes) vocWish = !!(root._scHold && root._scHold());
+            /* «поёт» выключена - это прежний проигрыш: играет аудио 1, рот закрыт, и звук
+               модели здесь не нужен вовсе. Просим держать подлинник трека (поле sc_bed).
+               Речевая сцена под это не попадает: там герой говорит словами из поля репликой
+               <d>, и держать под речью трек значило бы её заглушить. */
+            if (!vocWish && cfg.clipScenes && aud1Live()) {
+              const sc0 = $$('.sc', root);
+              bedWish = cc ? instOn(cc) : sc0.length > 0 && !sc0.some(c => tagOn(c, 'sing') || !wInfoOn(c));
+            } else bedWish = false;
           } catch (e) { }
           /* Метку сцены модель читает здесь, а не в sceneList: в модель уходит текст
              плана (с номерами мест и словами песни), а не то, что стоит на карточке. */
@@ -5612,7 +5620,7 @@ export function makeRefMode(cfg) {
             if (plan.lostAud && plan.lostAud.length) warn('Сцена ' + (i + 1) + ': под тегами ' + plan.lostAud.map(t => '<Audio ' + t + '>').join(', ')
               + ' нет ни своего аудио, ни фона ролика - теги убраны из текста, чтобы модель не сочиняла звук на их месте. Трек лежит в ряду «Аудио» (или его убрали кнопкой «Фон выкл»)');
             if (plan.dropped && plan.dropped.length) warn('Сцена ' + (i + 1) + ': модель слушает три аудио, поэтому ' + plan.dropped.map(t => '<Audio ' + t + '>').join(', ') + ' в этот раз не пойдёт - уберите лишний тег или замените его');
-          }); fd.append('start', $('.lm-start', root).value || '0'); if (root._loop !== false) fd.append('music_loop', '1'); if (root._adur) fd.append('audio_dur', String(Math.round(root._adur * 1000) / 1000)); fd.append('vocals', vocWish === null ? (root._snd === 'own' && $('.lm-vocals', root).checked ? '1' : '0') : (vocWish ? '1' : '0')); if (cfg.mode === 'clipsc' && (vocWish === null ? !!(root._scHold && root._scHold()) : vocWish)) fd.append('sc_sing', '1'); fd.append('bed_db', $('.lm-beddb', root).value); fd.append('bed_norm', $('.lm-bednorm', root).checked ? '1' : '0'); if (cfg.mode === 'actionsc') loraForm(S, fd); }
+          }); fd.append('start', $('.lm-start', root).value || '0'); if (root._loop !== false) fd.append('music_loop', '1'); if (root._adur) fd.append('audio_dur', String(Math.round(root._adur * 1000) / 1000)); fd.append('vocals', vocWish === null ? (root._snd === 'own' && $('.lm-vocals', root).checked ? '1' : '0') : (vocWish ? '1' : '0')); if (cfg.mode === 'clipsc' && (vocWish === null ? !!(root._scHold && root._scHold()) : vocWish)) fd.append('sc_sing', '1'); else if (cfg.mode === 'clipsc' && bedWish) fd.append('sc_bed', '1'); fd.append('bed_db', $('.lm-beddb', root).value); fd.append('bed_norm', $('.lm-bednorm', root).checked ? '1' : '0'); if (cfg.mode === 'actionsc') loraForm(S, fd); }
         else loraForm(S, fd);
         seedForm(S, fd);
         /* The scene studios read the reference files BY PLACE: the server takes img0, img1, img2…
