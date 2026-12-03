@@ -729,6 +729,10 @@ FADE_STEP = 0.05
 # по умолчанию: в студии уровень задаёт ползунок, и он же приходит в графы как `bed_db`.
 MUSIC_BG_DB = -10
 BED_DB_MIN, BED_DB_MAX = -30, 6   # границы ползунка «Уровень музыки», децибелы: server.py сверяет с ними то, что пришло из формы
+MIX_TRIM_DB = -3   # общая подтяжки готового звука сцены: сложение голоса с музыкой может дать пик
+                   # выше единицы. Держим одной величиной: и в смеси (голос + музыка), и в проигрыше,
+                   # где звука модели нет вовсе, - иначе трек в непоющей сцене играл бы на 3 дБ громче,
+                   # чем тот же трек под голосом.
 
 
 def _audio_fade(add, audio, dur, head=False, tail=False):
@@ -873,7 +877,7 @@ def _audio_bed_mix(add, bed, model_audio, stages=None, db=MUSIC_BG_DB):
     теперь длина смеси = длина звука ролика, а музыка кончается там, где кончился файл."""
     bg = add("AudioAdjustVolume", audio=bed, volume=db)
     mix = add("AudioMerge", audio1=model_audio, audio2=[bg, 0], merge_method="add")
-    out = add("AudioAdjustVolume", audio=[mix, 0], volume=-3)
+    out = add("AudioAdjustVolume", audio=[mix, 0], volume=MIX_TRIM_DB)
     if stages is not None:
         stages.update({bg: "decode", mix: "decode", out: "decode"})
     return [out, 0]
@@ -1009,8 +1013,12 @@ def _bed_under_model(add, bed_src, at, dur, model_audio, stages, db=MUSIC_BG_DB,
         # sing="bed" (Большой клип, «поёт» выключена): в фильме играет САМ трек, своей
         # громкостью, а сочинённый моделью звук выбрасывается - иначе он звучит поверх
         # музыки, и удержать рот закрытым текстом не выходит. Узлы звука модели остаются
-        # в графе невостребованными: ComfyUI их не считает.
-        return [piece, 0]
+        # в графе невостребованными: ComfyUI их не считает. Подтяжка та же, что у смеси
+        # сцены с голосом, иначе уровень трека прыгал бы на стыке сцен.
+        one = add("AudioAdjustVolume", audio=piece, volume=MIX_TRIM_DB)
+        if stages is not None:
+            stages[one] = mark or "decode"
+        return [one, 0]
     return _audio_bed_mix(add, [piece, 0], model_audio, stages, db=db)
 
 

@@ -336,6 +336,12 @@ class StudioMixin:
         # «выровнять громкость» фон берётся из ровной копии файла: положение ползунка тогда значит
         # одно и то же в тихом и в громком файле. Модель при этом слушает подлинный файл.
         bed_db = bed_level(form)
+        if getattr(self, "_studio_mode", "") == "clipsc" and audio:
+            # Большой клип - музыкальное видео: под голосом трек не глушим, иначе в припевах музыка
+            # играла бы тише, чем в проигрышах, и уровень скакал бы от сцены к сцене. Ползунок
+            # «Уровень музыки» остаётся рабочим в Киностудии и «Экшн фильме», где под речью
+            # музыка обязана быть тише речи.
+            bed_db = 0
         bed_file, bed_note = None, ""
         if audio and form.get("bed_norm") == "1" and not sing_want and not bed_want:
             # в поющей сцене фон - не трек (минус из разделения или сам удержанный трек),
@@ -344,6 +350,8 @@ class StudioMixin:
             if got:
                 bed_file, bed_note = await self.bed_norm(self._long_run, got[1], got[0], self.rh())
         bed_say = (" · " + bed_note) if bed_note else ""   # короткая правда о выравнивании - в задании и в Библиотеке
+        if getattr(self, "_studio_mode", "") == "clipsc" and audio:
+            bed_say += " · музыка своей громкостью (в клипе ползунок её не глушит)"
         # Куда сборка графа кладёт честные строки о коротком треке (`workflows._audio_piece`):
         # без них человек получил бы только ошибку ComfyUI «TrimAudioDuration: Start time must
         # be less than end time and be within the audio length.»
