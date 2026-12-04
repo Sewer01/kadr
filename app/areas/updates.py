@@ -87,7 +87,10 @@ class UpdateMixin:
             except Exception:
                 pass
             await self.resolve_models()
-            applog(f"обновление ComfyUI: код {code} · было {before} -> стало {after}")
+            # хвост вывода в журнал: кнопка обещает «подробности в журнале программы», и раньше
+            # там было только «код 1» - по нему понять, что не хватило Git или сети, было нельзя
+            tail = " · ".join(x.strip() for x in out.strip().splitlines()[-6:] if x.strip())
+            applog(f"обновление ComfyUI: код {code} · было {before} -> стало {after} · {tail[:600]}")
             return web.json_response({"ok": code == 0, "code": code, "before": before, "after": after,
                                       "log": out[-3000:].replace("\r", "")})
         finally:

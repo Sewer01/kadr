@@ -279,6 +279,29 @@ setTimeout(fitTopBar, 700);   // the pills are built a moment after the page ope
     try { await postJSON('/api/updates/core/rollback', {}); say('Прежняя версия на месте, ComfyUI перезапускается.'); loadStatus(); }
     catch (e) { say('Не удалось вернуть: ' + esc(e.message)); rb.disabled = false; }
   }; }
+  /* Кнопка «штатно» стоит на странице всегда, поэтому и вешается сразу: раньше обработчик
+     появлялся только после «Проверить», и клик по кнопке молча не делал ничего - ни строки в
+     журнале, ни ошибки. */
+  const bat = $('#mdEngBat');
+  if (bat) bat.onclick = () => {
+    if ((window.QUEUE || []).some(j => j.state === 'queued' || j.state === 'running')) { toast('Идёт генерация: дождитесь конца'); return; }
+    confirmBox('Обновить встроенный ComfyUI штатным скриптом?',
+      'Запустим update_comfyui.bat самой сборки. Он обновляет ядро до свежей ветки ComfyUI - '
+      + 'НЕ до версии, с которой программа проверялась (сейчас это ' + (lastCore && lastCore.pinned || 'указанная в программе') + '), '
+      + 'и просит установленный Git. Скачанные модели, ноды и ваши ролики не трогает. ComfyUI на минуту '
+      + 'закроется и поднимется сам. Продолжать?',
+      async () => {
+        bat.disabled = true; say('Обновляем ComfyUI штатным скриптом… это несколько минут');
+        try {
+          const r = await postJSON('/api/comfy/update', {});
+          say((r.ok ? 'Готово: ' + (r.before || '?') + ' -> ' + (r.after || '?')
+                    : 'Скрипт завершился кодом ' + r.code + (r.after ? ' · ядро ' + r.after : ' · ядро перезапущено'))
+              + ' · подробности в журнале программы' + roll(lastCore));
+          loadStatus();
+        } catch (err) { say('Не вышло: ' + esc(err.message) + roll(lastCore)); }
+        bat.disabled = false;
+      }, { ok: 'Обновить', cancel: 'Отмена' });
+  };
   b.onclick = async () => {
     b.disabled = true; say('Спрашиваю GitHub…'); toast('Проверяю версию ComfyUI…');
     let c = null;
@@ -308,22 +331,7 @@ setTimeout(fitTopBar, 700);   // the pills are built a moment after the page ope
     toast(`Есть проверенная версия ComfyUI ${esc(core.pinned)} — можно обновить`);
     say(`Программа проверена с ComfyUI <b>${esc(core.pinned)}</b>, у вас ${esc(core.installed)}. Обновим только код ядра (несколько десятков мегабайт): модели, ноды и папка вывода не меняются, а перезаписываемые файлы уйдут в резерв, из которого можно вернуть.${ahead}
       <button class="btn pri mini" id="mdEngGo" type="button" style="margin-left:6px">Обновить до ${esc(core.pinned)}</button>${core.ahead ? risky : ''}${roll(core)}`);
-    const bat = $('#mdEngBat');
-  if (bat) bat.onclick = async e => {
-    if ((window.QUEUE || []).some(j => j.state === 'queued' || j.state === 'running')) { toast('Идёт генерация: дождитесь конца'); return; }
-    confirmBox('Обновить встроенный ComfyUI?',
-      'Запустим штатный update_comfyui.bat самой сборки: он обновляет ядро и ноды, но не трогает скачанные модели. ComfyUI на минуту закроется и поднимется сам. Продолжать?',
-      async () => {
-        bat.disabled = true; say('Обновляем ComfyUI штатным скриптом… это несколько минут');
-        try {
-          const r = await postJSON('/api/comfy/update', {});
-          say((r.ok ? 'Готово: ' + (r.before || '?') + ' -> ' + (r.after || '?') : 'Скрипт завершился с кодом ' + r.code + ' · ядро перезапущено') + ' · подробности в журнале программы');
-          loadStatus();
-        } catch (err) { say('Не вышло: ' + esc(err.message)); }
-        bat.disabled = false;
-      }, { ok: 'Обновить', cancel: 'Отмена' });
-  };
-  $('#mdEngGo').onclick = async e => {
+    $('#mdEngGo').onclick = async e => {
       if ((window.QUEUE || []).some(j => j.state === 'queued' || j.state === 'running')) { toast('Идёт генерация: дождитесь конца'); return; }
       e.target.disabled = true;
       try { await postJSON('/api/updates/core', { version: core.pinned }); poll(); }

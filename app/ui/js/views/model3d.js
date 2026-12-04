@@ -1,0 +1,102 @@
+/* Разделы «3D» и «2D анимация» в левом меню после «Озвучки».
+
+   3D: картинка -> Trellis 2 -> файл модели. Программа не считает сетку сама: она подставляет
+   картинку в готовый граф (app/graphs3d/trellis.json) и запускает его, а готовый файл приносит
+   jobs.finish_job и пишет путь в строке ниже.
+
+   «2D анимация»: тот же порядок, но запуск выключен на сервере - граф просит узлы, которых у нас
+   ещё нет. Раздел честно показывает список нехватки, а не делает вид, что работает. */
+
+import { $, esc, toast } from '../core/util.js';
+import { postJSON } from '../core/net.js';
+import { promptHandlers } from '../ui/scenario.js';
+import { qAdd } from './queue.js';
+
+const PAGE = {
+  td: { view: 'view-td', kind: 'td', title: '3D-модель из картинки',
+        how: 'Картинка -> Trellis 2 -> сетка. Считает ComfyUI, модель остаётся файлом, который можно открыть в Blender или другом просмотрщике 3D.' },
+  icon: { view: 'view-icon', kind: 'icon', title: 'Анимированные значки',
+          how: 'Картинка -> короткий цикл на несколько кадров (значок Telegram, живая картинка). Режим в работе: сервер пока показывает только готовность.' }
+};
+
+const state = {};   // kind -> {last answer of /api/maker/state}
+
+const row = (ok, text) => `<div class="hint" style="margin:2px 0">${ok === true ? 'есть' : ok === false ? 'нет' : 'не известно'} · ${esc(text)}</div>`;
+
+function paintState(kind, s) {
+  const box = $('#' + PAGE[kind].view + '-need');
+  if (!box) return;
+  if (!s || s.error) { box.innerHTML = `<div class="hint">${esc((s && s.error) || 'сервер не ответил')}</div>`; return; }
+  const packs = (s.packs || []).map(p => `<a href="${esc(p.url)}" target="_blank" rel="noreferrer">${esc(p.name)}</a>`).join(', ');
+  box.innerHTML = (s.note ? `<div class="hint" style="margin-bottom:6px">${esc(s.note)}</div>` : '')
+    + (packs ? `<div class="hint">нужен пакет узлов: ${packs}</div>` : '')
+    + (s.nodes || []).map(n => row(n.have, `узел ${n.cls}`)).join('')
+    + (s.models || []).map(m => row(m.have, `${m.file} · ${(m.size / 1e9).toFixed(2)} ГБ${m.have ? '' : ' → <a href="' + esc(m.url) + '" target="_blank" rel="noreferrer">скачать</a>'}`)).join('')
+    + `<div class="hint" style="margin-top:6px">${s.nodes_ready && s.models_ready
+        ? 'Всё на месте - можно делать модель.'
+        : 'Не хватает: ' + (s.nodes_ready ? '' : 'узлов ') + (s.models_ready ? '' : `моделей на ${s.gb} ГБ`)
+        + (s.unknown ? ' (ComfyUI не ответил, проверьте, что он запущен)' : '')}</div>`;
+}
+
+async function refresh(kind) {
+  const box = $('#' + PAGE[kind].view + '-need');
+  if (box && !state[kind]) box.innerHTML = '<div class="hint">Проверяю, что установлено…</div>';
+  let s = {};
+  try { s = await (await fetch(`/api/maker/state?kind=${kind}`, { cache: 'no-store' })).json(); }
+  catch (e) { s = { error: 'Сервер не ответил: ' + e.message }; }
+  state[kind] = s;
+  paintState(kind, s);
+  const go = $('#' + PAGE[kind].view + '-go');
+  if (go) go.disabled = !s.can_make;
+}
+
+function wire(kind) {
+  const p = PAGE[kind];
+  const file = $('#' + p.view + '-file'), fmt = $('#' + p.view + '-fmt'), go = $('#' + p.view + '-go'),
+        out = $('#' + p.view + '-out'), again = $('#' + p.view + '-need-refresh');
+  if (again) again.onclick = () => { state[kind] = null; refresh(kind); };
+  if (!go) return;
+  go.onclick = async () => {
+    const f = file && file.files && file.files[0];
+    if (!f) { toast('Выберите картинку'); return; }
+    go.disabled = true;
+    const body = new FormData();
+    body.append('file', f, f.name || 'kadr-3d.png');
+    try {
+      const r = await fetch(`/api/maker/make?kind=${kind}&format=${encodeURIComponent((fmt && fmt.value) || 'glb')}&name=${encodeURIComponent((f.name || 'model').replace(/\.[^.]+$/, ''))}`,
+        { method: 'POST', body });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) { out.textContent = j.error || ('сервер ответил ' + r.status); go.disabled = false; return; }
+      if (j.low_memory) { out.textContent = j.error; go.disabled = false; return; }
+      qAdd(j.prompt_id, 'td', '3D-модель из картинки');
+      out.textContent = 'Считается: ' + (j.eta ? 'обычно около ' + Math.max(1, Math.round(j.eta / 60)) + ' мин' : 'первый раз дольше всего')
+        + '. Файл модели появится здесь, когда ComfyUI закончит.';
+      if (j.prompt_id) promptHandlers.set(j.prompt_id, m => {
+        if (m.type === 'done') { out.textContent = 'Модель готова: ' + ((m.files || []).join(', ') || 'файл в папке данных, в подпапке 3D') + '. Окна просмотра в программе ещё нет - открывайте файл в Blender.'; go.disabled = false; }
+        else if (m.type === 'error') { out.textContent = 'Не вышло: ' + (m.message || 'ComfyUI остановился'); go.disabled = false; }
+      });
+    } catch (e) { out.textContent = 'Не вышло: ' + e.message; go.disabled = false; }
+  };
+}
+
+/* страницы живут в index.html пустыми блоками: здесь только разметка карточки, чтобы не
+   мноить одинаковую вёрстку для двух режимов */
+const card = kind => {
+  const p = PAGE[kind];
+  return `<div class="card"><div class="card-h"><h3>${p.title}</h3>
+    <button class="btn mini" id="${p.view}-need-refresh" type="button">Проверить заново</button></div>
+    <div class="hint">${p.how}</div>
+    <div id="${p.view}-need" style="margin:8px 0"></div>
+    ${kind === 'td' ? `<label class="drop" style="display:block;margin:8px 0">Картинка героя или предмета
+      <input type="file" id="${p.view}-file" accept="image/*" style="display:block;width:100%"></label>
+      <label style="display:block;margin:8px 0">Формат файла:
+      <select id="${p.view}-fmt"><option value="glb">glb (обычный)</option><option value="obj">obj</option><option value="fbx">fbx</option></select></label>` : ''}
+    <button class="btn pri" id="${p.view}-go" type="button" disabled>Сделать модель</button>
+    <div class="hint" id="${p.view}-out" style="margin-top:8px"></div></div>`;
+};
+
+for (const kind of Object.keys(PAGE)) {
+  const host = $('#' + PAGE[kind].view);
+  if (host && !host.dataset.wired) { host.dataset.wired = '1'; host.innerHTML = card(kind); }
+}
+for (const kind of Object.keys(PAGE)) { wire(kind); refresh(kind); }

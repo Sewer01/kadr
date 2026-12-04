@@ -23,6 +23,7 @@ from areas.subtitles import SubtitlesMixin
 from areas.models import ModelsMixin
 from areas.setup import SetupMixin
 from areas.updates import UpdateMixin
+from areas.model3d import MakerMixin
 from areas.cloud import CloudMixin
 from areas.agent import AgentMixin
 from areas.window import WindowMixin
@@ -56,6 +57,7 @@ class App(QueueMixin,
           ModelsMixin,
           SetupMixin,
           UpdateMixin,
+          MakerMixin,
           CloudMixin,
           AgentMixin,
           WindowMixin,
@@ -177,6 +179,9 @@ def build_app(comfy_override=None):
     web.post("/api/updates/core/rollback", state.h_updates_core_rollback),
     web.post("/api/updates/pack", state.h_updates_pack),
     web.post("/api/updates/pack/rollback", state.h_updates_pack_rollback),
+    # «3D» и «2D анимация»: готовность режима и запуск 3D-графа
+    web.get("/api/maker/state", state.h_maker_state),
+    web.post("/api/maker/make", state.h_maker_make),
     web.post("/api/window_mode", state.h_window_mode),
     web.get("/api/window-gpu", state.h_window_gpu_get),
     web.post("/api/window-gpu", state.h_window_gpu_set),

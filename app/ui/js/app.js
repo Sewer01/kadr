@@ -23,6 +23,7 @@ import './views/workflows.js';
 import './views/montage.js';
 import './views/voicelab.js';
 import './views/reflab.js';
+import './views/model3d.js';   // «3D» и «2D анимация» после «Озвучки»
 
 import { H3_TOKEN } from './core/net.js';
 import { PIC_EXT, clipboardHasImage, toast } from './core/util.js';

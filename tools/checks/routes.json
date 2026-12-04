@@ -196,6 +196,16 @@
    "state.h_updates_pack_rollback"
   ],
   [
+   "get",
+   "/api/maker/state",
+   "state.h_maker_state"
+  ],
+  [
+   "post",
+   "/api/maker/make",
+   "state.h_maker_make"
+  ],
+  [
    "post",
    "/api/window_mode",
    "state.h_window_mode"
@@ -904,6 +914,8 @@
   "h_loras_custom",
   "h_loras_custom_mode",
   "h_loras_custom_set",
+  "h_maker_make",
+  "h_maker_state",
   "h_mirror",
   "h_mode_add",
   "h_mode_offered",

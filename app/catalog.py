@@ -90,6 +90,13 @@ TD_GB = round(sum(m["size"] for m in TD_MODELS) / 1e9, 1)
 # ссылка на файл: HF.format(repo=..., path=папка + "/3D") + "/" + имя (та же подпапка 3D, что у
 # графа); HF определён ниже, поэтому сборкой ссылки занимается вызывающий код
 
+# 2D-анимация (анимированные значки и стикеры Telegram): тот же путь, что с 3D - граф автора,
+# а узлы и модели к нему ещё не закреплены. Пустой список здесь честный: раздел показывает,
+# каких узлов не хватает, и не обещает запуск, пока пакеты не прочитаны и не закреплены
+# коммитом, а их файлы не проверены на живом ComfyUI.
+ICON_GRAPH = "graphs3d/icons.json"
+ICON_CLASSES = ("MatAnyone2", "RMBG", "TelegramStickerWebM", "LoopCleanup")
+
 # What each mode needs from custom nodes: checked in a user's own ComfyUI (a new install gets them by itself).
 # `classes` are node names ComfyUI must know; `optional` ones only switch a feature on.
 NODE_CHECKS = [
