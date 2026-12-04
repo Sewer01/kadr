@@ -26,8 +26,14 @@ export function qHandle(m) {
     j.scene = m.scene; j.nscenes = m.scenes;
     j.state = 'running'; j.stage = m.stage; j.step = m.step; j.max = m.max; j.t0 = j.t0 || performance.now();
   } else if (m.type === 'done') {
-    j.state = 'done'; j.took = j.t0 ? (performance.now() - j.t0) / 1000 : 0; j.itemId = (m.item || (m.items || [])[0] || {}).id;
-    (m.items || [m.item]).forEach(it => { if (!LIB.some(x => x.id === it.id)) addToLib(normItem(it), new Date(it.date)); /* ready clip belongs to the section that made it: Экшн-видеостудия тоже ходит в эту рассылку,
+    j.state = 'done'; j.took = j.t0 ? (performance.now() - j.t0) / 1000 : 0;
+    /* не у каждой работы есть предмет Библиотеки: у 3D-сетки его нет вовсе (файл лежит в папке
+       данных), и прежний код на этом месте падал с «Cannot read properties of null (reading
+       'id')» - обрыв приходился ровно на конец счёта, поэтому человек не видел ни строки
+       результата, ни пути к файлу */
+    const its = [m.item, ...(m.items || [])].filter(Boolean);
+    j.itemId = (its[0] || {}).id || null;
+    its.forEach(it => { if (!LIB.some(x => x.id === it.id)) addToLib(normItem(it), new Date(it.date)); /* ready clip belongs to the section that made it: Экшн-видеостудия тоже ходит в эту рассылку,
      раньше здесь была прописана только Видеостудия, и клип Экшн фильма не доходил до ленты сцен */
     if (it.long && typeof RM !== 'undefined') { const rm = RM[it.mode] || RM.long; if (rm && rm.root && rm.root._partDone) rm.root._partDone(normItem(it) || it); } });
     if (j.mode === 'upscale' && j.itemId && $('#view-queue').classList.contains('active') && $('#viewer').hidden) setTimeout(() => openViewer(j.itemId), 400);  // show before/after at once

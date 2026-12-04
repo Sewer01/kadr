@@ -179,10 +179,11 @@ def build_app(comfy_override=None):
     web.post("/api/updates/core/rollback", state.h_updates_core_rollback),
     web.post("/api/updates/pack", state.h_updates_pack),
     web.post("/api/updates/pack/rollback", state.h_updates_pack_rollback),
-    # «3D» и «2D анимация»: готовность режима, запуск 3D-графа и установка узлов режима
+    # «3D» и «2D анимация»: готовность режима, запуск 3D-графа, установка узлов и папка результата
     web.get("/api/maker/state", state.h_maker_state),
     web.post("/api/maker/make", state.h_maker_make),
     web.post("/api/maker/nodes", state.h_maker_nodes),
+    web.post("/api/maker/open", state.h_maker_open),
     web.post("/api/window_mode", state.h_window_mode),
     web.get("/api/window-gpu", state.h_window_gpu_get),
     web.post("/api/window-gpu", state.h_window_gpu_set),

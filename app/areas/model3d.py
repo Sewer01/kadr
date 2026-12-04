@@ -12,6 +12,7 @@ import catalog
 import customwf
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -20,7 +21,7 @@ import time
 import updates
 import zipfile
 from pathlib import Path
-from paths import ROOT
+from paths import DATA_DIR, ROOT
 
 KINDS = {
     # 3D: узел сохранения из пакета catalog.TD_PACK, четыре файла моделей на catalog.TD_GB ГБ
@@ -363,6 +364,23 @@ class MakerMixin:
                         fixes.append("файла ускорения (LoRA) нет - считаем без него, это дольше, "
                                      "но результат тот же")
         return fixes
+
+    async def h_maker_open(self, req):
+        """POST: открывает в проводнике папку, куда программа складывает готовые сетки.
+
+        Человек спрашивает «что-то считалось, а где результат?»: путь в строчке под кнопкой он
+        переписать руками не может, а окно просмотра сетки в программе ещё нет. Поэтому - одна
+        кнопка до папки.
+        """
+        where = DATA_DIR / "3d"
+        where.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(where))      # noqa: S606 - папка своя, её просит открыть сам человек
+        except Exception as e:
+            return web.json_response({"error": "Проводник не открылся: " + str(e)}, status=500)
+        files = sorted(where.glob("*.glb"), key=lambda p: p.stat().st_mtime, reverse=True)
+        return web.json_response({"ok": True, "path": str(where),
+                                  "newest": str(files[0]) if files else ""})
 
     async def h_maker_make(self, req):
         """POST байтами картинки: картинка -> Trellis 2 -> файл модели. Файл забирает

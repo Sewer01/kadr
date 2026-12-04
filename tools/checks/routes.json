@@ -212,6 +212,11 @@
   ],
   [
    "post",
+   "/api/maker/open",
+   "state.h_maker_open"
+  ],
+  [
+   "post",
    "/api/window_mode",
    "state.h_window_mode"
   ],
@@ -915,6 +920,7 @@
   "h_loras_custom_set",
   "h_maker_make",
   "h_maker_nodes",
+  "h_maker_open",
   "h_maker_state",
   "h_mirror",
   "h_mode_add",

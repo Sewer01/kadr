@@ -18,7 +18,7 @@ const PAGE = {
   td: { view: 'view-td', kind: 'td', title: '3D-модель из картинки',
         how: 'Картинка -> Trellis 2 -> сетка. Считает ComfyUI, модель остаётся файлом, который можно открыть в Blender или другом просмотрщике 3D.' },
   icon: { view: 'view-icon', kind: 'icon', title: 'Анимированные значки',
-          how: 'Картинка -> короткий цикл на несколько кадров (значок Telegram, живая картинка). Режим в работе: сервер пока показывает только готовность.' }
+          how: 'Картинка -> короткий цикл на несколько кадров (значок Telegram, живая картинка). Готовые значки кладутся в Библиотеку, там же, где видео.' }
 };
 
 const state = {};   // kind -> {последний ответ /api/maker/state}
@@ -105,8 +105,8 @@ async function refresh(kind) {
   lastCheck = Date.now();
   paintState(kind, s);
   const go = $('#' + PAGE[kind].view + '-go');
-  /* для «3D» одной готовности мало: без картинки считать нечего, кнопка остаётся глухой */
-  if (go) go.disabled = !s.can_make || (kind === 'td' && !TDF.td);
+  /* одной готовности файлов мало: без картинки считать нечего ни в 3D, ни в значках */
+  if (go) go.disabled = !s.can_make || !TDF[kind];
 }
 
 function wire(kind) {
@@ -119,7 +119,7 @@ function wire(kind) {
      лежит кнопкой под окном */
   const drop = $('#' + p.view + '-drop'), pick = $('#' + p.view + '-pick'), clear = $('#' + p.view + '-clear'),
         thumb = $('#' + p.view + '-thumb'), txt = $('#' + p.view + '-drop-txt'), name = $('#' + p.view + '-name');
-  const setGo = () => { if (go) go.disabled = !(state[kind] && state[kind].can_make) || (kind === 'td' && !TDF.td); };
+  const setGo = () => { if (go) go.disabled = !(state[kind] && state[kind].can_make) || !TDF[kind]; };
   const show = f => {
     if (!f) return;
     if (!(f.type || '').startsWith('image/')) { toast('Нужна картинка: PNG, JPG или WEBP'); return; }
@@ -159,12 +159,30 @@ function wire(kind) {
         { method: 'POST', body });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.error) { out.textContent = j.error || ('сервер ответил ' + r.status); go.disabled = false; return; }
-      qAdd(j.prompt_id, 'td', '3D-модель из картинки');
+      qAdd(j.prompt_id, 'td', kind === 'td' ? '3D-модель из картинки' : 'Живой значок из картинки');
       out.textContent = 'Считается: ' + (j.eta ? 'обычно около ' + Math.max(1, Math.round(j.eta / 60)) + ' мин' : 'первый раз дольше всего')
-        + '. Файл модели появится здесь, когда ComfyUI закончит.';
+        + '. Файл появится здесь, когда ComfyUI закончит.';
       if (j.prompt_id) promptHandlers.set(j.prompt_id, m => {
-        if (m.type === 'done') { out.textContent = 'Модель готова: ' + ((m.files || []).join(', ') || 'файл в папке данных, в подпапке 3D') + '. Окна просмотра в программе ещё нет - открывайте файл в Blender.'; go.disabled = false; }
-        else if (m.type === 'error') { out.textContent = 'Не вышло: ' + (m.message || 'ComfyUI остановился'); go.disabled = false; }
+        if (m.type === 'done') {
+          const files = m.files || [];
+          if (kind === 'td') {
+            out.textContent = 'Модель готова: ' + (files.join(', ') || 'файл в папке данных, в подпапке 3d')
+              + '. Окна просмотра сетки в программе ещё нет - открывайте файл в Blender.';
+            /* путь руками не переписать: даём одну кнопку до папки с результатом */
+            const b = document.createElement('button');
+            b.className = 'btn mini'; b.type = 'button'; b.textContent = 'Показать файл';
+            b.title = 'Открыть папку, куда программа кладёт готовые модели';
+            b.style.marginLeft = '8px';
+            b.onclick = async () => {
+              try { await postJSON('/api/maker/open', {}); } catch (e) { toast('Не вышло: ' + e.message); }
+            };
+            out.appendChild(b);
+          } else {
+            out.textContent = 'Значок готов' + (files.length ? ': ' + files.length + ' файл(ов)' : '')
+              + ' - он в Библиотеке, там же, где видео.';
+          }
+          go.disabled = false;
+        } else if (m.type === 'error') { out.textContent = 'Не вышло: ' + (m.message || 'ComfyUI остановился'); go.disabled = false; }
       });
     } catch (e) { out.textContent = 'Не вышло: ' + e.message; go.disabled = false; }
   };
@@ -195,9 +213,10 @@ const card = kind => {
     <button class="btn mini" id="${p.view}-need-refresh" type="button">Проверить заново</button></div>
     <div class="hint">${p.how}</div>
     <div id="${p.view}-need" style="margin:8px 0"></div>
-    ${kind === 'td' ? tdDropBox(p.view) + `<label style="display:block;margin:8px 0">Формат файла:
+    ${tdDropBox(p.view)}
+    ${kind === 'td' ? `<label style="display:block;margin:8px 0">Формат файла:
       <select id="${p.view}-fmt"><option value="glb">glb (обычный)</option><option value="obj">obj</option><option value="fbx">fbx</option></select></label>` : ''}
-    <button class="btn pri mini" id="${p.view}-go" type="button" disabled>Сделать модель</button>
+    <button class="btn pri mini" id="${p.view}-go" type="button" disabled>${kind === 'td' ? 'Сделать модель' : 'Сделать значок'}</button>
     <div class="hint" id="${p.view}-out" style="margin-top:8px"></div></div>`;
 };
 
