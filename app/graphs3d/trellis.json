@@ -76,7 +76,7 @@
   },
   "332:15": {
     "inputs": {
-      "clip_name": "3D\\dino_v3_L_naf_fp32.safetensors"
+      "clip_name": "MinimaxH3\\dino_v3_L_naf_fp32.safetensors"
     },
     "class_type": "CLIPVisionLoader",
     "_meta": {
@@ -188,7 +188,7 @@
   },
   "332:40": {
     "inputs": {
-      "unet_name": "3D\\trellis_2_int8_convrot.safetensors",
+      "unet_name": "MinimaxH3\\trellis_2_int8_convrot.safetensors",
       "weight_dtype": "default"
     },
     "class_type": "UNETLoader",
@@ -275,7 +275,7 @@
   },
   "332:193": {
     "inputs": {
-      "bg_removal_name": "3D\\birefnet.safetensors"
+      "bg_removal_name": "MinimaxH3\\birefnet.safetensors"
     },
     "class_type": "LoadBackgroundRemovalModel",
     "_meta": {
@@ -464,7 +464,7 @@
   },
   "332:117": {
     "inputs": {
-      "vae_name": "3D\\trellis_2_shape_vae_bf16.safetensors"
+      "vae_name": "MinimaxH3\\trellis_2_shape_vae_bf16.safetensors"
     },
     "class_type": "VAELoader",
     "_meta": {

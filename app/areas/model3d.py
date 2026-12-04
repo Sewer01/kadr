@@ -29,13 +29,14 @@ KINDS = {
            "note": ""},
     # значки: граф большой (131 нода) и просит четыре узла, которых нет в ядре: два - свои
     # файлы программы, два - закреплённые пакеты. Ставятся кнопкой «Установить узлы».
-    # Запуск всё ещё выключен: узлы ещё не проверены на живом расчёте этой картинки, а
-    # кнопка, которая обещает модель и падает на середине графа, честнее не делает.
+    # Расчёт включён: файлы режима проверяются так же, как в 3D, а модель движения стоит
+    # строкой в «Настройках» → «Модели» в группе игр, рядом с файлами 3D.
     "icon": {"title": "Анимированные значки", "graph": catalog.ICON_GRAPH, "classes": catalog.ICON_CLASSES,
-             "models": (), "packs": catalog.ICON_PACKS, "own": catalog.ICON_OWN, "make": False, "sub": "3D",
+             "models": catalog.ICON_MODELS, "packs": catalog.ICON_PACKS, "own": catalog.ICON_OWN, "make": True, "sub": "3D",
              "note": "Узлы этого раздела программа ставит сама кнопкой «Установить узлы»: два узла - "
-                     "свои файлы, два - пакетами, закреплёнными версией и контрольной суммой. "
-                     "Расчёт включим, когда эти узлы будут здесь установлены и проверены."},
+                     "свои файлы, два - пакетами, закреплёнными версией и контрольной суммой. Модель "
+                     "движения (21 ГБ) скачивается в «Настройках» → «Модели», в группе «Модели и "
+                     "анимация для игр», той же кнопкой, что и файлы 3D."},
 }
 
 # свои файлы узлов значков (лежат в app/icon_nodes, едут в сборке как данные)
@@ -115,6 +116,27 @@ def _one(graph, cls):
     return next((nid for nid, n in graph.items() if n["class_type"] == cls), None)
 
 
+def _mk_rel(root, fname):
+    """Путь к файлу так, как его показывает ComfyUI: от папки категории («MinimaxH3\\файл»).
+    Ищем по всему дереву моделей: программа кладёт свои файлы в подпапку MinimaxH3, человек -
+    куда хочет, а ComfyUI видит файлы рекурсивно. Пустая строка - файла нет."""
+    if not root or not fname:
+        return ""
+    try:
+        cats = sorted(p for p in Path(root).iterdir() if p.is_dir())
+    except OSError:
+        return ""
+    for cat in cats:
+        try:
+            hit = next((p for p in cat.rglob(fname) if p.is_file()), None)
+        except OSError:
+            continue
+        if hit:
+            rel = hit.relative_to(cat)
+            return str(rel) if str(rel.parent) == "." else str(rel)
+    return ""
+
+
 class MakerMixin:
     """Методы области «maker»: готовность режима и запуск 3D-графа."""
 
@@ -157,7 +179,8 @@ class MakerMixin:
             hit = next((p for p in folder.rglob(m["file"]) if p.is_file()), None) if folder and folder.is_dir() else None
             out.append({"file": m["file"], "folder": m["folder"], "size": m["size"],
                         "url": catalog.HF.format(repo=m["repo"], path=m["folder"]) + "/" + m["file"],
-                        "have": hit is not None, "path": str(hit) if hit else ""})
+                        "have": hit is not None, "path": str(hit) if hit else "",
+                        "rel": _mk_rel(root, m["file"])})
         return out
 
     async def h_maker_state(self, req):
@@ -295,10 +318,57 @@ class MakerMixin:
                 await self._mk_emit(title + " · библиотеки Python: " + ", ".join(missing), lo + 60)
                 await asyncio.to_thread(_libs_install, py, missing)
 
+    def _mk_fit_graph(self, kind, graph):
+        """Подгоняет граф под то, что реально лежит в папке моделей, и возвращает список
+        исправлений для человека.
+
+        Графы пришли с чужой машины и просят файлы из своей подпапки («3D\\файл»), а программа
+        и человек кладут их в «MinimaxH3\\файл». ComfyUI сверяет имя строка в строку и отвергает
+        ВЕСЬ запрос, поэтому кнопка «Сделать модель» молчала: готовность-то программа считала
+        по всему дереву и честно говорила «файлы на месте». Теперь путь в графе подставляется из
+        найденного файла. Так же и с LoRA ускорения: если её файла нет, граф просит считать без
+        неё - для этого в нём уже стоит переключатель."""
+        root = self._maker_models_root()
+        fixes = []
+        names = {m["file"].lower() for m in kind["models"]}
+        for node in graph.values():
+            inp = node.get("inputs") or {}
+            for key, val in list(inp.items()):
+                if not isinstance(val, str) or "\\" not in val:
+                    continue
+                base = val.rsplit("\\", 1)[-1]
+                if base.lower() not in names:
+                    continue
+                rel = _mk_rel(root, base)
+                if rel and rel != val:
+                    inp[key] = rel
+                    fixes.append("файл " + base + " взят оттуда, где он у вас лежит (" + rel + ")")
+        loose = [nid for nid, n in graph.items()
+                 if n.get("class_type") == "LoraLoaderModelOnly"
+                 and not _mk_rel(root, str((n.get("inputs") or {}).get("lora_name") or "").rsplit("\\", 1)[-1])]
+        for n in graph.values():
+            if n.get("class_type") != "ComfySwitchNode" or not loose:
+                continue
+            inp = n.get("inputs") or {}
+            sw = inp.get("switch")
+            for branch, other in (("on_true", "on_false"), ("on_false", "on_true")):
+                tgt = inp.get(branch)
+                if not (isinstance(tgt, list) and str(tgt[0]) in loose and isinstance(sw, list)):
+                    continue
+                boolnode = graph.get(str(sw[0]))
+                if boolnode and boolnode.get("class_type") == "PrimitiveBoolean":
+                    want = boolnode.get("inputs", {}).get("value")
+                    boolnode["inputs"]["value"] = (branch == "on_false")
+                    if want != boolnode["inputs"]["value"]:
+                        fixes.append("файла ускорения (LoRA) нет - считаем без него, это дольше, "
+                                     "но результат тот же")
+        return fixes
+
     async def h_maker_make(self, req):
         """POST байтами картинки: картинка -> Trellis 2 -> файл модели. Файл забирает
         jobs.finish_job (узел сохранения отдаёт путь строкой) и кладёт его в папку данных."""
-        kind = KINDS.get((req.query.get("kind") or "td").strip().lower())
+        key = (req.query.get("kind") or "td").strip().lower()
+        kind = KINDS.get(key)
         if not kind or not kind["make"]:
             return web.json_response({"error": "Этот режим пока только показывает готовность"}, status=400)
         if not self.comfy_root():
@@ -319,6 +389,9 @@ class MakerMixin:
                                       + " ГБ): " + ", ".join(lost)
                                       + ". Они скачиваются кнопками в «Настройках» → «Модели»."}, status=409)
         graph = self._maker_graph(kind)
+        fixes = self._mk_fit_graph(kind, graph)
+        if fixes:
+            _applog("раздел «" + kind["title"] + "»: граф подогнан под файлы на диске - " + "; ".join(fixes))
         img = _one(graph, "LoadImage")
         if not img:
             return web.json_response({"error": "В графе нет ноды картинки"}, status=500)
@@ -338,7 +411,9 @@ class MakerMixin:
             graph[save]["inputs"]["format"] = fmt
             graph[save]["inputs"]["folder"] = kind["sub"]
             graph[save]["inputs"]["filename_prefix"] = "kadr-" + re.sub(r"[^\w\-]+", "-", str(req.query.get("name") or "model"))[:32]
-        meta = {"mode": "td", "seed": 0, "prompt": "3D-модель из картинки (Trellis 2)", "len": 0,
+        what = "3D-модель из картинки (Trellis 2)" if key == "td" else "Живой значок из картинки"
+        meta = {"mode": "td" if key == "td" else "video", "seed": 0,
+                "prompt": (what + ("" if not fixes else " · " + "; ".join(fixes)))[:220], "len": 0,
                 "q": "", "res": "", "td": {"format": fmt}}
         return await self.queue(graph, customwf.stage_map(graph), meta)
 
