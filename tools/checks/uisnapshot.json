@@ -761,7 +761,7 @@
   "/api/loras/custom",
   "/api/loras/custom/mode",
   "/api/maker/nodes?kind=",
-  "/api/maker/open",
+  "/api/maker/open?kind=",
   "/api/maker/state?kind=${kind}",
   "/api/mode/add",
   "/api/mode/offered",

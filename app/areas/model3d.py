@@ -498,19 +498,33 @@ class MakerMixin:
         return fixes
 
     async def h_maker_open(self, req):
-        """POST: открывает в проводнике папку, куда программа складывает готовые сетки.
+        """POST: открывает в проводнике папку с готовым результатом раздела.
 
         Человек спрашивает «что-то считалось, а где результат?»: путь в строчке под кнопкой он
-        переписать руками не может, а окно просмотра сетки в программе ещё нет. Поэтому - одна
-        кнопка до папки.
+        переписать руками не может, а окна просмотра сетки в программе ещё нет. Поэтому - одна
+        кнопка до папки. Для значков это папка ядра: прозрачный webm для Telegram лежит там, а в
+        Библиотеку попадает обычный mp4, который удобно смотреть.
         """
-        where = DATA_DIR / "3d"
-        where.mkdir(parents=True, exist_ok=True)
+        key = (req.query.get("kind") or "td").split(":")[0]
+        if key == "icon":
+            root = self.comfy_root()
+            base = Path(root) / "ComfyUI" / "output" if root else None
+            cands = [base / "video_alpha" / "telegram", base / "video_alpha"] if base else []
+            where = next((d for d in cands if d.is_dir()), None)
+            patt = "*.webm"
+            if where is None:
+                return web.json_response({"error": "Папка значков появится после первого расчёта"}, status=409)
+        else:
+            where, patt = DATA_DIR / "3d", "*.glb"
+            where.mkdir(parents=True, exist_ok=True)
         try:
             os.startfile(str(where))      # noqa: S606 - папка своя, её просит открыть сам человек
         except Exception as e:
             return web.json_response({"error": "Проводник не открылся: " + str(e)}, status=500)
-        files = sorted(where.glob("*.glb"), key=lambda p: p.stat().st_mtime, reverse=True)
+        try:
+            files = sorted(where.glob(patt), key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            files = []
         return web.json_response({"ok": True, "path": str(where),
                                   "newest": str(files[0]) if files else ""})
 
@@ -584,7 +598,10 @@ class MakerMixin:
         what = "3D-модель из картинки (Trellis 2)" if key == "td" else "Живой значок из картинки"
         meta = {"mode": "td" if key == "td" else "video", "seed": 0,
                 "prompt": (what + ("" if not fixes else " · " + "; ".join(fixes)))[:220], "len": 0,
-                "q": "", "res": "", "td": {"format": fmt}}
+                "q": "", "res": ""}
+        if key == "td":
+            # формат нужен только сетке: значок в Библиотеке не должен получать ярлык GLB
+            meta["td"] = {"format": fmt}
         return await self.queue(graph, customwf.stage_map(graph), meta)
 
     @staticmethod

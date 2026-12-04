@@ -165,21 +165,25 @@ function wire(kind) {
       if (j.prompt_id) promptHandlers.set(j.prompt_id, m => {
         if (m.type === 'done') {
           const files = m.files || [];
+          /* путь руками не переписать: даём одну кнопку до папки с результатом */
+          const show = (tip) => {
+            const b = document.createElement('button');
+            b.className = 'btn mini'; b.type = 'button'; b.textContent = 'Показать файл';
+            b.title = tip;
+            b.style.marginLeft = '8px';
+            b.onclick = async () => {
+              try { await postJSON('/api/maker/open?kind=' + kind, {}); } catch (e) { toast('Не вышло: ' + e.message); }
+            };
+            out.appendChild(b);
+          };
           if (kind === 'td') {
             out.textContent = 'Модель готова: ' + (files.join(', ') || 'файл в папке данных, в подпапке 3d')
               + '. Окна просмотра сетки в программе ещё нет - открывайте файл в Blender.';
-            /* путь руками не переписать: даём одну кнопку до папки с результатом */
-            const b = document.createElement('button');
-            b.className = 'btn mini'; b.type = 'button'; b.textContent = 'Показать файл';
-            b.title = 'Открыть папку, куда программа кладёт готовые модели';
-            b.style.marginLeft = '8px';
-            b.onclick = async () => {
-              try { await postJSON('/api/maker/open', {}); } catch (e) { toast('Не вышло: ' + e.message); }
-            };
-            out.appendChild(b);
+            show('Открыть папку, куда программа кладёт готовые модели');
           } else {
-            out.textContent = 'Значок готов' + (files.length ? ': ' + files.length + ' файл(ов)' : '')
-              + ' - он в Библиотеке, там же, где видео.';
+            out.textContent = 'Значок готов' + (files.length ? ': ' + files.join(', ') : '')
+              + ' - он в Библиотеке, а прозрачный webm для Telegram лежит в папке значков.';
+            show('Открыть папку со значками: прозрачный webm, который можно загрузить в Telegram');
           }
           go.disabled = false;
         } else if (m.type === 'error') { out.textContent = 'Не вышло: ' + (m.message || 'ComfyUI остановился'); go.disabled = false; }
