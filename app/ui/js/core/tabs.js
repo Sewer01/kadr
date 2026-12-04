@@ -96,6 +96,10 @@ const TAB_TAIL = {
   action: "\n      Экшн-видео\n    ",
   actionsc: "\n      Экшн фильм\n    ",
   voicelab: "\n      Озвучка\n    ",
+  /* подписи обязательны: без записи здесь кнопка рисуется со словом undefined внутри, то есть
+     человек видит пустое место в меню вместо режима (так и вышло с «3D» и «2D анимация») */
+  td: "\n      3D\n    ",
+  icon: "\n      2D анимация\n    ",
   reflab: "\n      Студия референсов\n    ",
   krea: "\n      Изображение по тексту\n    ",
   qwen: "\n      Изображения\n    ",
@@ -116,22 +120,28 @@ const TAB_ATTRS = {
 };
 /*UISNAP:DATA-END*/
 
-/* точные разделители между элементами навигации - как лежали в разметке */
-const NAV_SEP = ["", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n\n    ", "\n    ", "\n    ", "\n\n    ", "\n\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n\n    ", "\n    ", "\n    "];
+/* точные разделители между элементами навигации - как лежали в разметке. Индекс здесь -
+   порядковый номер элемента меню (кнопки и заголовки разделов), поэтому новая вкладка обязана
+   вставить СВОЙ разделитель в своё место, иначе все последующие разъедутся, а за концом списка
+   начнётся undefined. Два элемента вставлены после «Озвучки» - под «3D» и «2D анимация». */
+const NAV_SEP = ["", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n\n    ", "\n    ", "\n    ", "\n\n    ", "\n\n    ", "\n    ", "\n    ", "\n    ", "\n    ", "\n\n    ", "\n    ", "\n    "];
 
 export function renderNavHtml() {
   let html = "", sec = "", i = 0;
+  /* разделитель и подпись берём с запасом: без него за концом списка в разметку попадало
+     слово undefined, и кнопка выходила без названия - пустая строка в меню */
+  const sep = () => (i < NAV_SEP.length ? NAV_SEP[i++] : "\n    ");
   for (const t of TABS) {
     if (t.group) continue;                 // режим группы: своей кнопки в меню у него нет
     if (t.section !== sec) {
       sec = t.section;
-      html += NAV_SEP[i++] + '<div class="nav-label">' + sec + '</div>';
+      html += sep() + '<div class="nav-label">' + sec + '</div>';
     }
-    let a = NAV_SEP[i++] + '<button class="nav' + (t.sub ? ' sub' : '') + (t.active ? ' active' : '')
+    let a = sep() + '<button class="nav' + (t.sub ? ' sub' : '') + (t.active ? ' active' : '')
             + '" data-view="' + t.key + '"';
     a += TAB_ATTRS[t.key] || '';
     if (t.hidden) a += ' hidden';
-    html += a + '>\n      ' + TAB_SVG[t.key] + TAB_TAIL[t.key] + '</button>';
+    html += a + '>\n      ' + (TAB_SVG[t.key] || '') + (TAB_TAIL[t.key] || '') + '</button>';
   }
   return html + "\n";
 }

@@ -277,7 +277,15 @@ def rendered_nav(repo):
                            timeout=120)
         if r.returncode != 0:
             return "ПАДЕНИЕ node: " + (r.stderr or "").strip()[:200]
-        return r.stdout
+        html = r.stdout
+        # Кнопка без подписи - это пустая строка в меню: режим есть, а увидеть его нельзя.
+        # Так и вышло с «3D» и «2D анимация»: для них не записали подпись, и в кнопку
+        # попадало слово undefined. Снимок этого не ловит - эталон просто перемораживается.
+        bad = sorted({k for k, inner in re.findall(r'data-view="([a-z]+)"[^>]*>(.*?)</button>', html, re.S)
+                      if "undefined" in inner or not re.sub(r"<[^>]*>", "", inner).strip()})
+        if bad:
+            return "ПАДЕНИЕ кнопки без подписи: " + ", ".join(bad)
+        return html
 
 
 # --- динамические классы и вызовы API из скриптов ------------------------------
@@ -439,11 +447,15 @@ def main(argv):
             if got is None:
                 env.missing("проверка отрисовки навигации", "KADR_NODE", "(renderNavHtml)")
             else:
-                same = got.rstrip() + "\n" == snap["nav_html"]
-                check("навигация из js/core/tabs.js рисуется байт в байт как замороженная",
-                      same, "" if same else diff_report({"nav_html": snap["nav_html"]},
-                                                        {"nav_html": got if not got.startswith("ПАДЕНИЕ")
-                                                         else snap["nav_html"]})[:300])
+                if got.startswith("ПАДЕНИЕ"):
+                    # своё сообщение ценнее расхождения: в нём сказано, чего не хватает у кнопки
+                    check("навигация из js/core/tabs.js рисуется байт в байт как замороженная", False, got[:300])
+                else:
+                    same = got.rstrip() + "\n" == snap["nav_html"]
+                    # diff_report ждёт снимок целиком: с одним ключом nav_html он падал KeyError('tabs')
+                    # ровно там, где человеку нужен разбор расхождения
+                    check("навигация из js/core/tabs.js рисуется байт в байт как замороженная",
+                          same, "" if same else diff_report(snap, {**snap, "nav_html": got})[:300])
     print()
     print("ИТОГ:", "всё чисто" if not fails else "падений: %d -> %s" % (len(fails), fails))
     return 1 if fails else 0
