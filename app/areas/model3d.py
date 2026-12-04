@@ -6,6 +6,7 @@
 """
 
 from aiohttp import web, FormData
+import applog as _applog
 import asyncio
 import catalog
 import customwf
@@ -173,7 +174,7 @@ class MakerMixin:
         # или конкретный пакет со ссылкой, а не просто «нет»
         src = {}
         for p in kind.get("packs") or ():
-            for c in p["classes"]:
+            for c in p.get("classes") or ():     # у пакета 3D списка узлов нет - был бы KeyError
                 src[c] = {"title": p["title"], "url": "https://github.com/" + p["repo"]}
         own = set(kind.get("own") or ())
         nodes = [dict(n, src=src.get(n["cls"]), own=n["cls"] in own) for n in nodes]
@@ -196,6 +197,7 @@ class MakerMixin:
         """POST: ставит узлы режима - свои файлы программы и недостающие пакеты, затем
         перезапускает ComfyUI, потому что узлы читаются только при старте."""
         kind = KINDS.get((req.query.get("kind") or "icon").strip().lower())
+        key = (req.query.get("kind") or "icon").strip().lower()
         if not kind or not (kind.get("own") or kind.get("packs")):
             return web.json_response({"error": "В этом режиме ставить узлы не нужно"}, status=400)
         root = self.comfy_root()
@@ -216,11 +218,11 @@ class MakerMixin:
                 steps.append(("pack", p))
         if not steps:
             return web.json_response({"error": "Все узлы уже на месте"}, status=400)
-        self.mk_task = asyncio.create_task(self._mk_install(root, steps))
+        self.mk_task = asyncio.create_task(self._mk_install(key, root, steps))
         return web.json_response({"ok": True,
                                   "steps": ["свои узлы" if w == "own" else p["title"] for w, p in steps]})
 
-    async def _mk_install(self, root, steps):
+    async def _mk_install(self, key, root, steps):
         nodes_dir = Path(root) / "ComfyUI" / "custom_nodes"
         nodes_dir.mkdir(parents=True, exist_ok=True)
         total = len(steps)
@@ -238,7 +240,10 @@ class MakerMixin:
                 self.process = None
             await asyncio.to_thread(self.wake_comfy)
             await self._mk_emit("узлы установлены", 100)
+            _applog.applog("узлы режима " + key + " установлены: " + ", ".join(
+                "свои файлы" if w == "own" else p.get("title") or p["name"] for w, p in steps))
         except Exception as ex:
+            _applog.applog("установка узлов режима " + key + " не вышла: " + str(ex)[:200])
             await self._mk_emit(str(ex)[:240] or ex.__class__.__name__, None, err=True)
 
     def _mk_copy_own(self, nodes_dir):
