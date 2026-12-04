@@ -22,6 +22,7 @@ const PAGE = {
 };
 
 const state = {};   // kind -> {последний ответ /api/maker/state}
+const TDF = {};     // kind -> выбранная картинка (окно ниже показывает по ней миниатюру)
 let lastCheck = 0;  // когда готовность проверяли в последний раз
 const gb = n => (n / 1e9).toFixed(2).replace('.', ',') + ' ГБ';
 
@@ -74,7 +75,8 @@ async function refresh(kind) {
   lastCheck = Date.now();
   paintState(kind, s);
   const go = $('#' + PAGE[kind].view + '-go');
-  if (go) go.disabled = !s.can_make;
+  /* для «3D» одной готовности мало: без картинки считать нечего, кнопка остаётся глухой */
+  if (go) go.disabled = !s.can_make || (kind === 'td' && !TDF.td);
 }
 
 function wire(kind) {
@@ -82,9 +84,42 @@ function wire(kind) {
   const file = $('#' + p.view + '-file'), fmt = $('#' + p.view + '-fmt'), go = $('#' + p.view + '-go'),
         out = $('#' + p.view + '-out'), again = $('#' + p.view + '-need-refresh');
   if (again) again.onclick = () => { state[kind] = null; refresh(kind); };
+  /* окно картинки = предпросмотр: по выбранному файлу показываем миниатюру (раньше выбора
+     из окна не было видно вообще ничего), сюда же картинку можно бросить мышью; сам выбор
+     лежит кнопкой под окном */
+  const drop = $('#' + p.view + '-drop'), pick = $('#' + p.view + '-pick'), clear = $('#' + p.view + '-clear'),
+        thumb = $('#' + p.view + '-thumb'), txt = $('#' + p.view + '-drop-txt'), name = $('#' + p.view + '-name');
+  const setGo = () => { if (go) go.disabled = !(state[kind] && state[kind].can_make) || (kind === 'td' && !TDF.td); };
+  const show = f => {
+    if (!f) return;
+    if (!(f.type || '').startsWith('image/')) { toast('Нужна картинка: PNG, JPG или WEBP'); return; }
+    TDF[kind] = f;
+    URL.revokeObjectURL(thumb.dataset.url || '');
+    thumb.dataset.url = thumb.src = URL.createObjectURL(f);
+    thumb.hidden = false; if (txt) txt.hidden = true; if (clear) clear.hidden = false;
+    if (name) name.textContent = `${f.name} · ${Math.round(f.size / 1024)} КБ`;
+    if (out) out.textContent = '';
+    setGo();
+  };
+  if (pick) pick.onclick = () => file.click();
+  if (file) file.onchange = e => { const f = e.target.files[0]; file.value = ''; show(f); };
+  if (clear) clear.onclick = () => {
+    TDF[kind] = null;
+    URL.revokeObjectURL(thumb.dataset.url || '');
+    thumb.removeAttribute('src'); thumb.dataset.url = '';
+    thumb.hidden = true; if (txt) txt.hidden = false; clear.hidden = true;
+    if (name) name.textContent = '';
+    if (out) out.textContent = '';
+    setGo();
+  };
+  if (drop) {
+    drop.addEventListener('dragover', e => { e.preventDefault(); drop.style.borderColor = 'var(--accent)'; });
+    drop.addEventListener('dragleave', () => { drop.style.borderColor = ''; });
+    drop.addEventListener('drop', e => { e.preventDefault(); drop.style.borderColor = ''; show(e.dataTransfer.files[0]); });
+  }
   if (!go) return;
   go.onclick = async () => {
-    const f = file && file.files && file.files[0];
+    const f = TDF[kind] || (file && file.files && file.files[0]);
     if (!f) { toast('Выберите картинку'); return; }
     go.disabled = true;
     const body = new FormData();
@@ -107,15 +142,30 @@ function wire(kind) {
 
 /* страницы живут в index.html пустыми блоками: здесь только разметка карточки, чтобы не
    мноить одинаковую вёрстку для двух режимов */
+/* Окно картинки - это окно предпросмотра: в нём миниатюра выбранного файла, и на него можно
+   бросить картинку мышью. Системный выбор файла из окна убран (там стояла серая кнопка
+   «Обзор», а после выбора не было видно ничего), он лежит кнопкой под окном - как во всех
+   остальных разделах. */
+const tdDropBox = kind => `<div class="hint" style="margin-top:8px">Картинка героя или предмета</div>
+    <div id="${kind}-drop" style="display:grid;place-items:center;gap:6px;min-height:190px;border:2px dashed var(--line-2);border-radius:16px;text-align:center;padding:16px;margin:6px 0 8px">
+      <img id="${kind}-thumb" alt="" hidden style="max-width:100%;max-height:340px;border-radius:12px">
+      <div id="${kind}-drop-txt"><div style="font-size:19px;font-weight:700">Окно для картинки</div>
+        <div class="hint">перетащите картинку сюда - или нажмите «Выбрать файл» под окном</div></div>
+    </div>
+    <input type="file" id="${kind}-file" accept="image/*" hidden>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">
+      <button class="btn" id="${kind}-pick" type="button" title="Открыть обычный выбор файла: PNG, JPG или WEBP">Выбрать файл…</button>
+      <button class="btn mini" id="${kind}-clear" type="button" hidden title="Убрать картинку и выбрать другую">Убрать</button>
+      <span class="hint" id="${kind}-name"></span>
+    </div>`;
+
 const card = kind => {
-  const p = PAGE[kind];
+  const p = PAGE[kind], v = '#' + p.view;
   return `<div class="card"><div class="card-h"><h3>${p.title}</h3>
     <button class="btn mini" id="${p.view}-need-refresh" type="button">Проверить заново</button></div>
     <div class="hint">${p.how}</div>
     <div id="${p.view}-need" style="margin:8px 0"></div>
-    ${kind === 'td' ? `<label class="drop" style="display:block;margin:8px 0">Картинка героя или предмета
-      <input type="file" id="${p.view}-file" accept="image/*" style="display:block;width:100%"></label>
-      <label style="display:block;margin:8px 0">Формат файла:
+    ${kind === 'td' ? tdDropBox(p.view) + `<label style="display:block;margin:8px 0">Формат файла:
       <select id="${p.view}-fmt"><option value="glb">glb (обычный)</option><option value="obj">obj</option><option value="fbx">fbx</option></select></label>` : ''}
     <button class="btn pri" id="${p.view}-go" type="button" disabled>Сделать модель</button>
     <div class="hint" id="${p.view}-out" style="margin-top:8px"></div></div>`;
