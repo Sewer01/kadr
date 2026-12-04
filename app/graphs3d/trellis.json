@@ -23,7 +23,7 @@
   },
   "342": {
     "inputs": {
-      "autosave": false,
+      "autosave": true,
       "format": "fbx",
       "filename_prefix": "Trellis2_3D",
       "folder": "",

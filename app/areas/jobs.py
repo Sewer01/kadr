@@ -37,13 +37,15 @@ MESH_EXT = customwf.MESH_EXT
 def mesh_outputs(outputs):
     """Файлы моделей из истории ComfyUI.
 
-    «Save 3D» (SSave3D) отдаёт путь СТРОКОЙ, а не словарём с filename, поэтому здесь разбираются
-    обе формы: словарь с filename и просто строка вида "3D/голова.glb". Возвращает список
-    {filename, subfolder, type} - то, чем /view качает файл.
+    «Save 3D» (SSave3D) не имеет выходов узла: путь записанного файла он кладёт в ui.text
+    абсолютной строкой («C:/.../output/3D/голова.glb»). Раньше здесь разбирались только словари
+    с filename да относительные строки, поэтому файл, честно записанный на диск, оставался не
+    замечен, и человек слышал «ComfyUI не вернул ни видео, ни изображение» после успешного счёта.
+    Абсолютный путь помечаем ключом path: его не надо качать через /view, он под рукой.
     """
     got = []
     for out in (outputs or {}).values():
-        for lst in out.values():
+        for lst in list(out.values()) + list((out.get("ui") or {}).values()):
             if not isinstance(lst, list):
                 continue
             for v in lst:
@@ -51,13 +53,17 @@ def mesh_outputs(outputs):
                     got.append({"filename": Path(str(v["filename"]).replace("\\", "/")).name,
                                 "subfolder": str(v.get("subfolder", "")).replace("\\", "/").strip("/"),
                                 "type": v.get("type", "output")})
-                elif isinstance(v, str) and v.lower().endswith(MESH_EXT):
-                    p = v.replace("\\", "/").strip("/")
-                    got.append({"filename": p.split("/")[-1], "subfolder": "/".join(p.split("/")[:-1]),
-                                "type": "output"})
+                elif isinstance(v, str) and v.strip().lower().endswith(MESH_EXT):
+                    raw = v.strip().strip('"')
+                    p = raw.replace("\\", "/").strip("/")
+                    ent = {"filename": p.split("/")[-1], "subfolder": "/".join(p.split("/")[:-1]),
+                           "type": "output"}
+                    if len(p) > 2 and p[1] == ":":
+                        ent["path"] = raw
+                    got.append(ent)
     seen, uniq = set(), []
     for f in got:
-        key = (f["subfolder"], f["filename"])
+        key = (f.get("path") or "", f["subfolder"], f["filename"])
         if key not in seen:
             seen.add(key)
             uniq.append(f)
@@ -271,10 +277,17 @@ class QueueMixin:
             saved = []
             for f in meshes:
                 try:
-                    async with self.session.get(self.comfy + "/view", params={
-                            "filename": f["filename"], "subfolder": f["subfolder"], "type": f["type"]}) as r:
-                        body = await r.read()
-                    if r.status == 200 and body:
+                    own = Path(f["path"]) if f.get("path") else None
+                    if own is not None and own.is_file():
+                        # узел «Save 3D» пишет файл сам и отдаёт абсолютный путь: качать его
+                        # через /view не нужно, и ядро бы его не нашло в своей папке вывода
+                        body = await asyncio.to_thread(own.read_bytes)
+                    else:
+                        async with self.session.get(self.comfy + "/view", params={
+                                "filename": f["filename"], "subfolder": f["subfolder"], "type": f["type"]}) as r:
+                            body = await r.read()
+                        body = body if r.status == 200 else b""
+                    if body:
                         target = where / f["filename"]
                         target.write_bytes(body)
                         saved.append(str(target))

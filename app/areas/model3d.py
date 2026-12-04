@@ -410,6 +410,10 @@ class MakerMixin:
         if save:
             graph[save]["inputs"]["format"] = fmt
             graph[save]["inputs"]["folder"] = kind["sub"]
+            # без этого узел считает сетку и НЕ пишет файл: в графе, пришедшем с чужой машины,
+            # переключатель автосохранения был выключен (он для кнопки «сохранить» в ComfyUI),
+            # и работа выглядела как успех без всякого результата
+            graph[save]["inputs"]["autosave"] = True
             graph[save]["inputs"]["filename_prefix"] = "kadr-" + re.sub(r"[^\w\-]+", "-", str(req.query.get("name") or "model"))[:32]
         what = "3D-модель из картинки (Trellis 2)" if key == "td" else "Живой значок из картинки"
         meta = {"mode": "td" if key == "td" else "video", "seed": 0,
