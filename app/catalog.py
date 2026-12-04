@@ -97,12 +97,27 @@ GAME_ROLES = tuple(m["role"] for m in TD_MODELS)
 # ссылка на файл: HF.format(repo=..., path=папка + "/3D") + "/" + имя (та же подпапка 3D, что у
 # графа); HF определён ниже, поэтому сборкой ссылки занимается вызывающий код
 
-# 2D-анимация (анимированные значки и стикеры Telegram): тот же путь, что с 3D - граф автора,
-# а узлы и модели к нему ещё не закреплены. Пустой список здесь честный: раздел показывает,
-# каких узлов не хватает, и не обещает запуск, пока пакеты не прочитаны и не закреплены
-# коммитом, а их файлы не проверены на живом ComfyUI.
+# 2D-анимация (анимированные значки и стикеры Telegram): тот же путь, что с 3D - граф автора.
+# Четыре узла, которых нет в ядре ComfyUI, делятся честно: два - свои файлы программы
+# (ICON_OWN, лежат в app/icon_nodes и просто копируются в custom_nodes), два - чужие пакеты
+# (ICON_PACKS). Пакеты закреплены адресом архива и его контрольной суммой: та версия, на
+# которой граф проверял автор, а не «самая свежая из интернета» - завтрашний пакет может
+# зарегистрировать маршрут, который уже есть в ядре, и тогда ComfyUI не запустится вовсе.
 ICON_GRAPH = "graphs3d/icons.json"
 ICON_CLASSES = ("MatAnyone2", "RMBG", "TelegramStickerWebM", "LoopCleanup")
+ICON_OWN = ("LoopCleanup", "TelegramStickerWebM")
+ICON_PACKS = (
+    {"name": "comfyui-rmbg", "title": "ComfyUI-RMBG", "repo": "1038lab/ComfyUI-RMBG",
+     "zip": "https://cdn.comfy.org/ailab/comfyui-rmbg/3.0.0/node.zip", "size": 3361959,
+     "sha": "eb09e23f3775802483c899eb7edf225822fec08fec778b1267540bca788262d9",
+     "classes": ("RMBG",), "libs": ("timm",), "weights": ()},
+    {"name": "matanyone", "title": "ComfyUI-MatAnyone2", "repo": "pq-yang/MatAnyone2",
+     "zip": "https://cdn.comfy.org/fuoumarinas/matanyone/2.1.4/node.zip", "size": 1059243,
+     "sha": "e455447e4a1f5560c66d8b91ba3194a651d514aad837b9e1e30a98771c193575",
+     "classes": ("MatAnyone2",), "libs": ("omegaconf",),
+     "weights": ({"file": "matanyone2.pth", "sub": "checkpoint", "size": 141429115,
+                  "url": "https://github.com/pq-yang/MatAnyone2/releases/download/v1.0.0/matanyone2.pth"},)},
+)
 
 # What each mode needs from custom nodes: checked in a user's own ComfyUI (a new install gets them by itself).
 # `classes` are node names ComfyUI must know; `optional` ones only switch a feature on.

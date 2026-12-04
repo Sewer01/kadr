@@ -6,25 +6,104 @@
 """
 
 from aiohttp import web, FormData
+import asyncio
 import catalog
 import customwf
+import hashlib
 import json
 import re
+import shutil
+import subprocess
+import tempfile
+import time
+import updates
+import zipfile
 from pathlib import Path
 from paths import ROOT
 
 KINDS = {
     # 3D: узел сохранения из пакета catalog.TD_PACK, четыре файла моделей на catalog.TD_GB ГБ
     "td": {"title": "3D-модель из картинки", "graph": catalog.TD_GRAPH, "classes": catalog.TD_CLASSES,
-           "models": catalog.TD_MODELS, "packs": (catalog.TD_PACK,), "make": True, "sub": "3D",
+           "models": catalog.TD_MODELS, "packs": (catalog.TD_PACK,), "own": (), "make": True, "sub": "3D",
            "note": ""},
-    # значки: граф большой (131 нода) и просит узлы, которых у нас ещё нет; запуск не включён,
-    # пока пакеты не закреплены коммитами и их модели не проверены - иначе кнопка врёт
+    # значки: граф большой (131 нода) и просит четыре узла, которых нет в ядре: два - свои
+    # файлы программы, два - закреплённые пакеты. Ставятся кнопкой «Установить узлы».
+    # Запуск всё ещё выключен: узлы ещё не проверены на живом расчёте этой картинки, а
+    # кнопка, которая обещает модель и падает на середине графа, честнее не делает.
     "icon": {"title": "Анимированные значки", "graph": catalog.ICON_GRAPH, "classes": catalog.ICON_CLASSES,
-             "models": (), "packs": (), "make": False, "sub": "3D",
-             "note": "Режим готовим: граф требует узлы MatAnyone2 и RMBG (их пакетов в программе "
-                     "ещё нет) и два узла самого автора. Пока раздел только показывает, что установлено."},
+             "models": (), "packs": catalog.ICON_PACKS, "own": catalog.ICON_OWN, "make": False, "sub": "3D",
+             "note": "Узлы этого раздела программа ставит сама кнопкой «Установить узлы»: два узла - "
+                     "свои файлы, два - пакетами, закреплёнными версией и контрольной суммой. "
+                     "Расчёт включим, когда эти узлы будут здесь установлены и проверены."},
 }
+
+# свои файлы узлов значков (лежат в app/icon_nodes, едут в сборке как данные)
+OWN_NODE_FILES = ("loop_cleanup.py", "telegram_sticker_webm.py")
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _unzip_pack(archive, dest):
+    """Распаковывает архив нод в custom_nodes/<имя>: и когда внутри одна папка (GitHub),
+    и когда файлы лежат сразу (архивы comfy.org). Папка нод обязана иметь __init__.py.
+    То, что стояло до нас, не выбрасываем: папка уезжает рядом в downloads с меткой времени."""
+    tmp = Path(tempfile.gettempdir()) / ("kadr-node-" + next(tempfile._get_candidate_names()))
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(tmp)
+    top = tmp
+    if not (tmp / "__init__.py").is_file():
+        subs = [d for d in tmp.iterdir() if d.is_dir() and (d / "__init__.py").is_file()]
+        if not subs:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise RuntimeError("в архиве нет папки нод (нет __init__.py)")
+        top = subs[0]
+    if dest.exists():
+        keep = dest.parent.parent / "downloads" / (dest.name + ".old-" + time.strftime("%Y%m%d-%H%M%S"))
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(dest), str(keep))
+    shutil.copytree(top, dest)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _py_near(root):
+    """Python того ComfyUI, которому принадлежит custom_nodes: чтобы библиотеки ставить туда,
+    а не в python программы."""
+    for cand in (Path(root) / "python_embeded" / "python.exe", Path(root) / "ComfyUI" / "python_embeded" / "python.exe"):
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _libs_missing(py, names):
+    """Каких библиотек Python нет у этого ComfyUI (проверяем его собственным python-ом)."""
+    code = ("import importlib.util as u, json, sys; "
+            "print(json.dumps([n for n in json.loads(sys.argv[1]) if not u.find_spec(n)]))")
+    try:
+        r = subprocess.run([str(py), "-c", code, json.dumps(list(names))], capture_output=True, text=True, timeout=180)
+        return json.loads((r.stdout or "[]").strip() or "[]")
+    except Exception:
+        return []
+
+
+def _libs_install(py, names):
+    """Ставит недостающие библиотеки, не трогая torch: уже установленные версии передаются
+    pip закреплёнными ограничениями, иначе pip притащит другой torch и рабочая сборка
+    перестанет считать."""
+    keep = subprocess.run([str(py), "-m", "pip", "list", "--format", "freeze"], capture_output=True, text=True, timeout=300)
+    pins = [ln for ln in (keep.stdout or "").splitlines()
+            if re.match(r"^(torch|torchvision|numpy|pillow|Pillow)([=<>@]|$)", ln)]
+    cons = Path(tempfile.gettempdir()) / "kadr-pip-constraints.txt"
+    cons.write_text("\n".join(pins), encoding="utf-8")
+    r = subprocess.run([str(py), "-m", "pip", "install", "--disable-pip-version-check", "-c", str(cons), *names],
+                       capture_output=True, text=True, timeout=1200)
+    if r.returncode:
+        raise RuntimeError("не удалось поставить " + ", ".join(names) + ": " + ((r.stderr or r.stdout or "")[-260:]))
 
 FORMATS = ("glb", "obj", "fbx")
 MAX_PIC = 20 * 1024 * 1024
@@ -90,13 +169,119 @@ class MakerMixin:
             return web.json_response({"error": "Файл графа не найден: " + kind["graph"]}, status=404)
         nodes = await self._maker_nodes(kind)
         models = self._maker_models(kind)
+        # человек должен видеть, ОТКУДА берётся каждый недостающий узел: свой файл программы
+        # или конкретный пакет со ссылкой, а не просто «нет»
+        src = {}
+        for p in kind.get("packs") or ():
+            for c in p["classes"]:
+                src[c] = {"title": p["title"], "url": "https://github.com/" + p["repo"]}
+        own = set(kind.get("own") or ())
+        nodes = [dict(n, src=src.get(n["cls"]), own=n["cls"] in own) for n in nodes]
         return web.json_response({
             "kind": key, "title": kind["title"], "note": kind["note"], "nodes": nodes, "models": models,
             "gb": round(sum(m["size"] for m in kind["models"]) / 1e9, 1),
-            "packs": [{"name": p["name"], "url": "https://github.com/" + p["repo"]} for p in kind["packs"]],
+            "own": sorted(own),
+            "packs": [{"name": p["name"], "title": p.get("title") or p["name"], "url": "https://github.com/" + p["repo"],
+                       "classes": list(p.get("classes") or ()), "gb": round(sum(w["size"] for w in p.get("weights") or ()) / 1e9, 2)}
+                      for p in kind.get("packs") or ()],
             "can_make": kind["make"], "nodes_ready": bool(nodes) and all(n["have"] for n in nodes),
             "models_ready": all(m["have"] for m in models),
             "unknown": any(n["have"] is None for n in nodes)})
+
+    async def _mk_emit(self, text, pct=None, err=False):
+        await self.broadcast({"type": "mkn", "state": "error" if err else ("done" if pct == 100 else "run"),
+                              "label": text, "pct": pct})
+
+    async def h_maker_nodes(self, req):
+        """POST: ставит узлы режима - свои файлы программы и недостающие пакеты, затем
+        перезапускает ComfyUI, потому что узлы читаются только при старте."""
+        kind = KINDS.get((req.query.get("kind") or "icon").strip().lower())
+        if not kind or not (kind.get("own") or kind.get("packs")):
+            return web.json_response({"error": "В этом режиме ставить узлы не нужно"}, status=400)
+        root = self.comfy_root()
+        if not root:
+            return web.json_response({"error": "Папка ComfyUI не найдена: укажите её в настройках"}, status=409)
+        if self.jobs:
+            return web.json_response({"error": "Идёт генерация: дождитесь её конца"}, status=409)
+        if getattr(self, "mk_task", None) and not self.mk_task.done():
+            return web.json_response({"error": "Установка узлов уже идёт"}, status=409)
+        have = {n["cls"]: n["have"] for n in await self._maker_nodes(kind)}
+        steps = []
+        if kind.get("own") and any(have.get(c) is not True for c in kind["own"]):
+            steps.append(("own", None))
+        for p in kind.get("packs") or ():
+            need = p.get("classes") or ()
+            # пакет без списка узлов (3D) ставим, если не хватает хоть чего-то из режима
+            if (any(have.get(c) is not True for c in need) if need else any(v is not True for v in have.values())):
+                steps.append(("pack", p))
+        if not steps:
+            return web.json_response({"error": "Все узлы уже на месте"}, status=400)
+        self.mk_task = asyncio.create_task(self._mk_install(root, steps))
+        return web.json_response({"ok": True,
+                                  "steps": ["свои узлы" if w == "own" else p["title"] for w, p in steps]})
+
+    async def _mk_install(self, root, steps):
+        nodes_dir = Path(root) / "ComfyUI" / "custom_nodes"
+        nodes_dir.mkdir(parents=True, exist_ok=True)
+        total = len(steps)
+        try:
+            for i, (what, p) in enumerate(steps):
+                lo, hi = int(i / total * 90), int((i + 1) / total * 90)
+                if what == "own":
+                    await self._mk_emit("свои узлы программы", lo)
+                    await asyncio.to_thread(self._mk_copy_own, nodes_dir)
+                else:
+                    await self._mk_pack(root, nodes_dir, p, lo, hi)
+            await self._mk_emit("перезапуск ComfyUI - узлы читаются при старте", 94)
+            if self.process:
+                await asyncio.to_thread(self.process.stop)
+                self.process = None
+            await asyncio.to_thread(self.wake_comfy)
+            await self._mk_emit("узлы установлены", 100)
+        except Exception as ex:
+            await self._mk_emit(str(ex)[:240] or ex.__class__.__name__, None, err=True)
+
+    def _mk_copy_own(self, nodes_dir):
+        src = ROOT / "icon_nodes"
+        for fn in OWN_NODE_FILES:
+            f = src / fn
+            if not f.is_file():
+                raise RuntimeError("В программе нет файла узла " + fn)
+            shutil.copyfile(f, nodes_dir / fn)
+
+    async def _mk_pack(self, root, nodes_dir, p, lo, hi):
+        title = p.get("title") or p["name"]
+        dest = nodes_dir / p["name"]
+        await self._mk_emit(title, lo)
+        if not (dest / "__init__.py").is_file():
+            # у части пакетов есть закреплённый архив с контрольной суммой (comfy.org), у
+            # остальных - коммит GitHub: берём архив этого коммита, а не «последнюю версию»
+            url, want = (p["zip"], p["sha"]) if p.get("zip") else (
+                f"https://github.com/{p['repo']}/archive/{p['commit']}.zip", "")
+            arch = Path(root) / "downloads" / (p["name"] + ".zip")
+            arch.parent.mkdir(exist_ok=True)
+            await self._mk_emit(title + " · скачивание закреплённой версии", lo + 4)
+            await updates.download(self.session, url, arch)
+            digest = await asyncio.to_thread(_sha256, arch)
+            if want and digest != want:
+                arch.unlink(missing_ok=True)
+                raise RuntimeError(title + ": скачанный архив не совпал с закреплённой версией")
+            await asyncio.to_thread(_unzip_pack, arch, dest)
+            arch.unlink(missing_ok=True)
+        for w in p.get("weights") or ():
+            into = dest / w["sub"]
+            into.mkdir(parents=True, exist_ok=True)
+            f = into / w["file"]
+            if f.is_file() and f.stat().st_size == w["size"]:
+                continue
+            await self._mk_emit(title + " · файл " + w["file"] + " (" + str(round(w["size"] / 1e6)) + " МБ)", lo + 30)
+            await updates.download(self.session, w["url"], f)
+        py = _py_near(root)
+        if py:
+            missing = await asyncio.to_thread(_libs_missing, py, p.get("libs") or ())
+            if missing:
+                await self._mk_emit(title + " · библиотеки Python: " + ", ".join(missing), lo + 60)
+                await asyncio.to_thread(_libs_install, py, missing)
 
     async def h_maker_make(self, req):
         """POST байтами картинки: картинка -> Trellis 2 -> файл модели. Файл забирает

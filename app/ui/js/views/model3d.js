@@ -27,43 +27,73 @@ let lastCheck = 0;  // когда готовность проверяли в п�
 const gb = n => (n / 1e9).toFixed(2).replace('.', ',') + ' ГБ';
 
 /* Одна строка готовности. Текст экранируем всегда: раньше сюда же попадали теги ссылки, и
-   человек видел разметку вместо кнопки. */
-const row = (ok, text) => `<div class="hint" style="margin:2px 0">${ok === true ? 'есть' : ok === false ? 'нет' : 'не известно'} · ${esc(text)}</div>`;
+   человек видел разметку вместо кнопки. Рядом пишем, ОТКУДА узел: «нет · узел RMBG» без
+   источника - это тупик (так и сказали прямо). */
+const row = (ok, text, src) => `<div class="hint" style="margin:2px 0">${ok === true ? 'есть' : ok === false ? 'нет' : 'не известно'} · ${esc(text)}`
+  + (ok === true || !src ? '' : ` — ${src}`) + `</div>`;
+const nodeSrc = n => n.own ? 'узел самой программы, ставится кнопкой ниже'
+  : (n.src ? `ставится пакетом <a href="${esc(n.src.url)}" target="_blank" rel="noreferrer">${esc(n.src.title)}</a>` : 'неизвестно откуда');
+
+const MK = {};    // kind -> что сейчас ставится (строка под списком)
+let MK_KIND = null;
 
 function paintState(kind, s) {
   const p = PAGE[kind], box = $('#' + p.view + '-need');
   if (!box) return;
   if (!s || s.error) { box.innerHTML = `<div class="hint">${esc((s && s.error) || 'сервер не ответил')}</div>`; return; }
-  const packs = (s.packs || []).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noreferrer">${esc(x.name)}</a>`).join(', ');
   const missModels = (s.models || []).filter(m => !m.have), missNodes = (s.nodes || []).filter(n => !n.have);
+  const missPacks = (s.packs || []).filter(x => !x.classes.length || (s.nodes || []).some(n => x.classes.includes(n.cls) && !n.have));
+  const packs = missPacks.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noreferrer">${esc(x.title)}</a>`
+    + (x.gb ? ` (${x.gb} ГБ файлов)` : '')).join(', ');
+  const busy = MK_KIND === kind;
   box.innerHTML = (s.note ? `<div class="hint" style="margin-bottom:6px">${esc(s.note)}</div>` : '')
-    + (packs ? `<div class="hint">нужен пакет узлов: ${packs}</div>` : '')
-    + (s.nodes || []).map(n => row(n.have, `узел ${n.cls}`)).join('')
-    + (s.models || []).map(m => row(m.have, `${m.file} · ${gb(m.size)} · папка ${m.folder}`)).join('')
+    + (missNodes.length && packs ? `<div class="hint">нужны пакеты узлов: ${packs}</div>` : '')
+    + (s.nodes || []).map(n => row(n.have, `узел ${n.cls}`, nodeSrc(n))).join('')
+    + (s.models || []).map(m => row(m.have, `${m.file} · ${gb(m.size)} · папка ${m.folder}`,
+        `<a href="${esc(m.url)}" target="_blank" rel="noreferrer">страница файла</a>`)).join('')
     + `<div class="hint" style="margin-top:6px">${s.nodes_ready && s.models_ready
         ? 'Всё на месте - можно делать модель.'
         : 'Не хватает:' + (missNodes.length ? ' узлов (' + missNodes.length + ')' : '')
           + (missModels.length ? (missNodes.length ? ' и' : '') + ' файлов моделей на ' + s.gb + ' ГБ' : '')
           + (s.unknown ? ' · ComfyUI не ответил, проверьте, что он запущен' : '')}</div>`
+    + `<div class="hint" id="${p.view}-mkline" style="margin-top:6px${busy ? '' : ';display:none'}">${busy ? 'Ставим узлы: ' + esc(MK[kind] || '') + '…' : ''}</div>`
     + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">`
     + (missModels.length ? `<button class="btn mini pri" id="${p.view}-tomod" type="button"
         title="Файлы лежат в общем списке моделей: там же, где у остальных моделей, с полосой прогресса и докачкой">Скачать модели в «Настройках»</button>` : '')
-    + (missNodes.length && (s.packs || []).length ? `<button class="btn mini" id="${p.view}-pack" type="button"
-        title="Скачать архив закреплённой версии пакета узлов и положить его в custom_nodes; ComfyUI перезапустится">Установить узлы</button>` : '')
+    + (missNodes.length && ((s.packs || []).length || (s.own || []).length)
+        ? `<button class="btn mini" id="${p.view}-pack" type="button" ${busy ? 'disabled' : ''}
+            title="Программа сама кладёт свои узлы в custom_nodes, скачивает закреплённые версии пакетов с проверкой контрольной суммы, добирает нужные библиотеки Python и перезапускает ComfyUI">Установить узлы</button>` : '')
     + `</div>`;
   const tomod = $('#' + p.view + '-tomod');
   if (tomod) tomod.onclick = () => goTo('models');
   const pack = $('#' + p.view + '-pack');
   if (pack) pack.onclick = async () => {
     pack.disabled = true;
-    toast('Ставим узлы 3D: ComfyUI на минуту закроется и поднимется сам');
+    MK_KIND = kind; MK[kind] = 'ждём ответа'; paintState(kind, s);
     try {
-      const r = await postJSON('/api/updates/pack', { name: (s.packs[0] || {}).name });
-      toast(r.already ? 'Эти узлы уже стоят' : 'Узлы поставлены · ' + ((r.commit || '').slice(0, 8)));
-    } catch (e) { toast('Не вышло: ' + e.message); }
-    state[kind] = null; pack.disabled = false; refresh(kind);
+      const r = await postJSON('/api/maker/nodes?kind=' + kind, {});
+      toast('Ставим: ' + (r.steps || []).join(', ') + '. ComfyUI на минуту закроется и поднимется сам');
+    } catch (e) {
+      MK_KIND = null; MK[kind] = ''; toast('Не вышло: ' + e.message); paintState(kind, s);
+    }
   };
 }
+
+/* Установка узлов идёт долгим заданием, и страница не должна притворяться, что всё кончилось:
+   события «mkn» приходят с тем, что ставится сейчас (app.js их сюда и приносит). */
+window.mkOnEvent = m => {
+  const kind = MK_KIND;
+  if (!kind) return;
+  if (m.state === 'done' || m.state === 'error') {
+    MK_KIND = null; MK[kind] = '';
+    if (m.state === 'done') toast('Узлы установлены'); else toast('Установка не вышла: ' + m.label);
+    state[kind] = null; refresh(kind);
+    return;
+  }
+  MK[kind] = m.label || 'установка узлов';
+  const el = $('#' + PAGE[kind].view + '-mkline');
+  if (el) { el.hidden = false; el.style.display = ''; el.textContent = 'Ставим узлы: ' + MK[kind] + '…'; }
+};
 
 async function refresh(kind) {
   const box = $('#' + PAGE[kind].view + '-need');
@@ -154,7 +184,7 @@ const tdDropBox = kind => `<div class="hint" style="margin-top:8px">Картин
     </div>
     <input type="file" id="${kind}-file" accept="image/*" hidden>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">
-      <button class="btn" id="${kind}-pick" type="button" title="Открыть обычный выбор файла: PNG, JPG или WEBP">Выбрать файл…</button>
+      <button class="btn mini" id="${kind}-pick" type="button" title="Открыть обычный выбор файла: PNG, JPG или WEBP">Выбрать файл…</button>
       <button class="btn mini" id="${kind}-clear" type="button" hidden title="Убрать картинку и выбрать другую">Убрать</button>
       <span class="hint" id="${kind}-name"></span>
     </div>`;
@@ -167,7 +197,7 @@ const card = kind => {
     <div id="${p.view}-need" style="margin:8px 0"></div>
     ${kind === 'td' ? tdDropBox(p.view) + `<label style="display:block;margin:8px 0">Формат файла:
       <select id="${p.view}-fmt"><option value="glb">glb (обычный)</option><option value="obj">obj</option><option value="fbx">fbx</option></select></label>` : ''}
-    <button class="btn pri" id="${p.view}-go" type="button" disabled>Сделать модель</button>
+    <button class="btn pri mini" id="${p.view}-go" type="button" disabled>Сделать модель</button>
     <div class="hint" id="${p.view}-out" style="margin-top:8px"></div></div>`;
 };
 

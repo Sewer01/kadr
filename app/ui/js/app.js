@@ -125,6 +125,9 @@ function connectEvents() {
     if (m.type === 'setup') { onSetupEvent(m); return; }
     if (m.type === 'agent_setup') { onAgentSetup(m); return; }
     if (m.type === 'mdl') { onMdl(m); return; }
+    /* установка узлов режима («2D анимация»): страница «3D»/«2D» сама показывает, что сейчас
+       ставится; здесь только передаём событие, пока она не открыта - ничего не делаем */
+    if (m.type === 'mkn') { if (window.mkOnEvent) window.mkOnEvent(m); return; }
     qHandle(m);
     const fn = promptHandlers.get(m.prompt_id);
     if (fn) fn(m);

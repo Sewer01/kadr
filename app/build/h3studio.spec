@@ -11,7 +11,9 @@ a = Analysis(
     datas=[(str(APP / "ui" / "index.html"), "ui"), (str(APP / "ui" / "css"), "ui/css"), (str(APP / "ui" / "js"), "ui/js"),
            (str(APP / "ui" / "previews"), "ui/previews"), (str(APP / "skills"), "skills"), (str(APP / "bin"), "bin"),
            # граф 3D-модели: это файл данных, а не код - без него раздел «Свои workflow» нечего предлагать
-           (str(APP / "graphs3d"), "graphs3d")],
+           (str(APP / "graphs3d"), "graphs3d"),
+           # свои узлы значков: файлы для custom_nodes, программа копирует их как есть
+           (str(APP / "icon_nodes"), "icon_nodes")],
     hiddenimports=["webview.platforms.edgechromium", "webview.platforms.winforms", "clr", "certifi"],
     # the builder and its friends must not ride along: the program imports none of them,
     # and a fresh PyInstaller otherwise drags setuptools and pydantic into the download
