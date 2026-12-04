@@ -92,8 +92,9 @@ TD_MODELS = (
 )
 TD_GB = round(sum(m["size"] for m in TD_MODELS) / 1e9, 1)
 # интерфейс не должен угадывать по префиксу роли, какие файлы относятся к играм и анимации:
-# список идёт в статус, и «Настройки» рисуют из него отдельную группу
-GAME_ROLES = tuple(m["role"] for m in TD_MODELS)
+# список идёт в статус, и «Настройки» рисуют из него отдельную группу. Собирается ниже, когда
+# каталогу известны и файлы 3D, и файлы «2D анимации» - разделы собираются одним местом
+GAME_ROLES = ()
 # ссылка на файл: HF.format(repo=..., path=папка + "/3D") + "/" + имя (та же подпапка 3D, что у
 # графа); HF определён ниже, поэтому сборкой ссылки занимается вызывающий код
 
@@ -106,6 +107,17 @@ GAME_ROLES = tuple(m["role"] for m in TD_MODELS)
 ICON_GRAPH = "graphs3d/icons.json"
 ICON_CLASSES = ("MatAnyone2", "RMBG", "TelegramStickerWebM", "LoopCleanup")
 ICON_OWN = ("LoopCleanup", "TelegramStickerWebM")
+# Файлы, которые просит граф «2D анимации». Текст-модель и оба VAE он берёт те же, что и
+# режимы видео, - они и так в списке моделей. Не хватает одной вещи: модели движения
+# «первый и последний кадр». Её роль числится в играх (GAME_ROLES), поэтому файл стоит
+# строкой в той же группе «Настроек», что и файлы 3D, и попадает в «Скачать комплект».
+# Файлы весов MatAnyone2 (141 МБ) и модель вырезания RMBG лежат НЕ в папке моделей, а внутри
+# своих пакетов узлов, - их ставит кнопка «Установить узлы», а не список моделей.
+ICON_MODELS = (
+    {"role": "icon_unet", "folder": "diffusion_models", "file": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+     "title": "2D анимация — модель движения (оживляет картинку, первый и последний кадр)",
+     "size": 20_970_379_616, "repo": "Comfy-Org/MiniMax-H3", "page": "https://huggingface.co/Comfy-Org/MiniMax-H3"},
+)
 ICON_PACKS = (
     {"name": "comfyui-rmbg", "title": "ComfyUI-RMBG", "repo": "1038lab/ComfyUI-RMBG",
      "zip": "https://cdn.comfy.org/ailab/comfyui-rmbg/3.0.0/node.zip", "size": 3361959,
@@ -675,6 +687,20 @@ for _t3d in TD_MODELS:
     ROLE_TITLES[_t3d["role"]] = _t3d["title"]
     DEFAULT_CHOICE[_t3d["role"]] = "full"
 MODE_OPTIONAL["td"] = [m["role"] for m in TD_MODELS]
+
+# Файл «2D анимации» регистрируется точно так же: строкой в «Настройках» → «Модели», с той же
+# полосой прогресса и докачкой. Подпапка MinimaxH3 в имени совпадает с тем, что просит граф,
+# поэтому скачанный файл для раздела уже на месте.
+for _icn in ICON_MODELS:
+    VARIANTS[_icn["role"]] = {"full": _m(_icn["repo"], _icn["folder"] + "/" + _icn["file"],
+                                         round(_icn["size"] / 1e9, 2), _icn["folder"])}
+    VARIANTS[_icn["role"]]["full"]["size"] = _icn["size"]
+    ROLE_TITLES[_icn["role"]] = _icn["title"]
+    DEFAULT_CHOICE[_icn["role"]] = "full"
+MODE_OPTIONAL["icon"] = [m["role"] for m in ICON_MODELS]
+# группа «Модели и анимация для игр»: файлы обоих разделов вместе, чтобы разделы собирались
+# одним местом и одной кнопкой «Скачать комплект»
+GAME_ROLES = tuple(m["role"] for m in TD_MODELS) + tuple(m["role"] for m in ICON_MODELS)
 
 
 PROFILES = {

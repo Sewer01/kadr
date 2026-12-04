@@ -127,12 +127,12 @@ export function renderModels(s) {
     const bad = list.filter(m => !m.have && k !== '_extra').length;
     const title = k === '_extra' ? 'Дополнительные файлы' : k === 'game' ? 'Модели и анимация для игр' : esc(MNAME[k] || k);
     const about = k === '_extra' ? 'ставятся по желанию'
-      : k === 'game' ? (bad ? 'без них раздел «3D» не считает: не хватает ' + bad + ' из ' + list.length : 'всё на месте - можно делать модель')
+      : k === 'game' ? (bad ? 'без них разделы «3D» и «2D анимация» не считают: не хватает ' + bad + ' из ' + list.length : 'всё на месте - можно делать модель')
       : (bad ? bad + ' не хватает' : 'всё на месте');
     /* комплект доказывается одной кнопкой: четыре файла одного режима качаются вместе,
        а не четырьмя кликами по строкам, которые ещё надо найти внизу списка */
     const kit = k === 'game' && bad
-      ? `<button class="btn mini pri" type="button" style="margin-left:10px" data-dlkit="${list.filter(m => !m.have).map(m => m.role).join(',')}" title="Скачать все недостающие файлы раздела «3D» сразу">Скачать комплект (${bad}, ${GB(list.filter(m => !m.have).reduce((a, m) => a + (m.size || 0), 0))})</button>`
+      ? `<button class="btn mini pri" type="button" style="margin-left:10px" data-dlkit="${list.filter(m => !m.have).map(m => m.role).join(',')}" title="Скачать все недостающие файлы разделов «3D» и «2D анимация» сразу">Скачать комплект (${bad}, ${GB(list.filter(m => !m.have).reduce((a, m) => a + (m.size || 0), 0))})</button>`
       : '';
     return `<div class="mg"><b>${title}</b>`
       + `<small>${got} из ${list.length} · ${about}</small>${kit}</div>`
