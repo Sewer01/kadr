@@ -693,13 +693,24 @@ class MakerMixin:
         return fixes
 
     def _mk_out(self, key):
-        """Куда раздел кладёт результат и какие файлы из там показывать."""
+        """Куда раздел кладёт результат и какие файлы из там показывать.
+
+        У значков папка настраивается человеком (имя проекта в графе), поэтому берём самую
+        свежую папку с подпапкой telegram в выводе ядра: иначе окно просмотра смотрело бы в
+        старую, пока новый значок лежит под новым именем.
+        """
         if key == "icon":
             root = self.comfy_root()
             base = Path(root) / "ComfyUI" / "output" if root else None
-            where = next((d for d in (base / "video_alpha" / "telegram", base / "video_alpha")
-                          if base and d.is_dir()), None)
-            return where, ("*.webm", "*.webp")
+            if not base or not base.is_dir():
+                return None, ()
+            try:
+                cands = [d.parent for d in base.glob("*/telegram") if d.is_dir()]
+                cands += [base] if (base / "telegram").is_dir() else []
+                cands.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+            except OSError:
+                return None, ()
+            return (cands[0] if cands else None), ("telegram/*.webm", "webp/*.webp", "*.webp")
         return DATA_DIR / "3d", ("*.glb", "*.obj", "*.fbx")
 
     async def h_maker_files(self, req):
@@ -716,7 +727,8 @@ class MakerMixin:
                     except OSError:
                         continue
                     if p.is_file():
-                        files.append({"name": p.name, "size": st.st_size, "mtime": int(st.st_mtime)})
+                        files.append({"name": p.relative_to(where).as_posix(), "size": st.st_size,
+                                      "mtime": int(st.st_mtime)})
         files.sort(key=lambda f: f["mtime"], reverse=True)
         return web.json_response({"path": str(where) if where else "", "files": files[:24]})
 
@@ -728,8 +740,10 @@ class MakerMixin:
         """
         key = (req.query.get("kind") or "td").split(":")[0]
         where, _ = self._mk_out(key)
-        raw = str(req.query.get("name") or "")
-        if not where or not raw or Path(raw).name != raw:
+        raw = str(req.query.get("name") or "").replace("\\", "/")
+        # значки лежат в подпапках (telegram/, webp/), поэтому путь относительный - но без
+        # выхода за папку раздела: "..", диск и абсолютный путь не пропускаем
+        if not where or not raw or raw.startswith("/") or ":" in raw or ".." in raw.split("/"):
             return web.json_response({"error": "имя файла не похоже на файл"}, status=400)
         f = where / raw
         try:
@@ -753,8 +767,10 @@ class MakerMixin:
             return web.json_response({"error": "Папка значков появится после первого расчёта"}, status=409)
         if key != "icon":
             where.mkdir(parents=True, exist_ok=True)
+        # значки лежат в подпапке telegram: открывать надо её, а не папку проекта
+        target = (where / "telegram") if key == "icon" and (where / "telegram").is_dir() else where
         try:
-            os.startfile(str(where))      # noqa: S606 - папка своя, её просит открыть сам человек
+            os.startfile(str(target))     # noqa: S606 - папка своя, её просит открыть сам человек
         except Exception as e:
             return web.json_response({"error": "Проводник не открылся: " + str(e)}, status=500)
         files = []
@@ -764,7 +780,7 @@ class MakerMixin:
             except OSError:
                 continue
         files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-        return web.json_response({"ok": True, "path": str(where),
+        return web.json_response({"ok": True, "path": str(target),
                                   "newest": str(files[0]) if files else ""})
 
     async def h_maker_make(self, req):
