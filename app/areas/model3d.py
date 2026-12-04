@@ -178,8 +178,15 @@ class MakerMixin:
                 src[c] = {"title": p["title"], "url": "https://github.com/" + p["repo"]}
         own = set(kind.get("own") or ())
         nodes = [dict(n, src=src.get(n["cls"]), own=n["cls"] in own) for n in nodes]
+        # подсказка не должна переживать то, для чего была написана: узлы поставлены, а текст
+        # всё ещё зовёт их ставить - поэтому про готовность говорим по факту текущего ответа
+        ready = bool(nodes) and all(n["have"] for n in nodes) and all(m["have"] for m in models)
+        note = kind["note"] if (kind["make"] or not ready) else (
+            "Узлы этого раздела на месте. Расчёт пока выключен: его включим после первой проверки "
+            "на живом кадре на вашей видеокарте - кнопка, которая обещает модель и падает "
+            "на середине графа, честнее не делает.")
         return web.json_response({
-            "kind": key, "title": kind["title"], "note": kind["note"], "nodes": nodes, "models": models,
+            "kind": key, "title": kind["title"], "note": note, "nodes": nodes, "models": models,
             "gb": round(sum(m["size"] for m in kind["models"]) / 1e9, 1),
             "own": sorted(own),
             "packs": [{"name": p["name"], "title": p.get("title") or p["name"], "url": "https://github.com/" + p["repo"],
