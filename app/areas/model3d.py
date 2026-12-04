@@ -409,7 +409,10 @@ class MakerMixin:
             fmt = "glb"
         if save:
             graph[save]["inputs"]["format"] = fmt
-            graph[save]["inputs"]["folder"] = kind["sub"]
+            # узел «Save 3D» понимает это поле как ПУТЬ, а не как подпапку вывода: с коротким
+            # "3D" он писал сетку в рабочую папку ComfyUI (C:\...\ComfyUI_windows_portable\3D),
+            # где программа её не искала. Поэтому путь передаём настоящий, абсолютный
+            graph[save]["inputs"]["folder"] = str(Path(self.comfy_root()) / "ComfyUI" / "output" / kind["sub"])
             # без этого узел считает сетку и НЕ пишет файл: в графе, пришедшем с чужой машины,
             # переключатель автосохранения был выключен (он для кнопки «сохранить» в ComfyUI),
             # и работа выглядела как успех без всякого результата
