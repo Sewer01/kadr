@@ -5,11 +5,15 @@ variants; `choose_models` picks one per role from the detected hardware.
 """
 import re
 
-COMFY_VERSION = "0.46.0"  # RelayVSR + newer MiniMax H3 nodes (0.45), H3 Image node and frontend 1.59 (0.46); checked: all classes the workflows use are here
+COMFY_VERSION = "0.47.0"  # RelayVSR + новые узлы MiniMax H3 (0.45), узел H3 Image и frontend 1.59 (0.46), ModelMergeMiniMaxH3 (0.47)
+# Проверка перед подъёмом 0.46.0 -> 0.47.0 (скачаны исходники обоих тегов): ядро ничего не
+# убрало (1052 имени классов -> 1083, добавлены 31 партнёрский узел), и все 75 классов ядра,
+# которые встречаются в наших эталонах графов, в 0.47.0 на месте. Имена, которые наши закреплённые
+# нод-паки импортируют из ядра, тоже все найдены в 0.47.0 - паки поднимаем не нужно.
 MIN_DRIVER = 580  # the bundled PyTorch is built for CUDA 13
 COMFY_URL = ("https://github.com/Comfy-Org/ComfyUI/releases/download/"
              f"v{COMFY_VERSION}/ComfyUI_windows_portable_nvidia.7z")
-COMFY_SIZE = 2_085_169_944  # the real size of the asset (read from GitHub), so the bar and the estimate do not lie
+COMFY_SIZE = 2_107_960_067  # the real size of the asset (read from GitHub), so the bar and the estimate do not lie
 # GitHub publishes no digest for this asset, and the value that stood here belonged to 0.44.0: keeping it
 # would reject a perfectly good 0.45.0 file. The download is https from GitHub, and the archive is unpacked
 # into its own folder; put a digest here once we have computed and trusted one, and it will be enforced.
