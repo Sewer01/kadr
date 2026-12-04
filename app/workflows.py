@@ -5,6 +5,7 @@ node_id -> UI stage name, so progress can be shown in plain words.
 The graphs mirror the user's workflows in the project root.
 """
 
+import copy
 import math
 import re
 
@@ -306,6 +307,63 @@ def ref_graph(m, prompt, width, height, seconds, seed, images, videos, audios, s
     stages.update({n: "encode" for n in ["8"] + loaders + guides})
     stages.update({"14": "sample", "15": "decode", "16": "decode", "17": "save", "18": "save"})
     return g, stages
+
+
+def icons_motion_prompt(extra=""):
+    """Текст для «повтор движений из видео»: герой берётся с картинки, из ролика - только движение.
+
+    Узел референсов понимает этот текст буквально: <Video 1> - эталон движения, а не то, что
+    надо показать. Своё уточнение (extra) человек дописывает на странице, оно необязательно."""
+    extra = (extra or "").strip()
+    return ("For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced. "
+            "<Video 1> is used only as a motion reference.\n\n"
+            "integrated_multimodal_description: [Shot 1] Game character animation. The character from <Picture 1> (same face, body, hair, "
+            "clothes, colours and art style) performs exactly the body movements, poses, turns, jumps and strikes of the figure in <Video 1>, "
+            "with the same timing and in the same direction. Only the motion is taken from <Video 1>: never show the figure of <Video 1>, "
+            "its body, face, clothes, colours or background. The background stays the flat solid colour of <Picture 1>, no floor, no shadows. "
+            "The camera is completely static, the whole body stays inside the frame. Only one character."
+            + (" " + extra if extra else "")
+            + "\n\noverall_soundscape: N/A\n\nnon_diegetic_music: N/A")
+
+
+def icons_motion_graph(base, m, prompt, width, height, seconds, seed, video, keep=0):
+    """Режим «повтор движений из видео» внутри графа значков.
+
+    Граф значков (app/graphs3d/icons.json) умеет придумывать движение только из картинки: узла
+    референсов в нём нет вовсе, поэтому он не перестраивается, а дополняется готовым графом
+    «Референсов» (ref_graph):
+
+    - картинка героя - та же, что уже прошла в графе значков шаги фона и размера (узел 163),
+      поэтому загрузка картинки из ref_graph убирается, а ссылки на неё ведут на 163;
+    - всё, что в графе значков читало видеовыход генерации (["105:91", 0]), начинает читать
+      видеовыход референсов ("mo:17"): вырезание фона, зацикливание и все файлы значков
+      (mp4, webp, прозрачный webm) остаются общими для обоих режимов;
+    - узлы референсов получают префикс "mo:", иначе их номера столкнулись бы с номерами
+      графа значков (там свои узлы 100+).
+
+    keep - сколько кадров оставить: ролик короче того, что умеет модель, а выдуманный остаток
+    движения выбрасывается нодой ImageFromBatch, иначе значок доигрывает лишнее.
+    """
+    g = copy.deepcopy(base)
+    rg, _ = ref_graph(m, prompt, width, height, seconds, seed, ["-"], [video], [], steps=6, ref_size="match")
+    rg.pop("18", None)     # SaveVideo: значок сохраняет сам граф значков, второй файл тому же человеку не нужен
+    rg.pop("100", None)    # своей картинки нет: герой приходит из шагов картинки графа значков
+    if "110" in rg:        # ролик с движениями: тот же размер, что у героя, и ровно нужное число кадров
+        rg["110"]["inputs"].update(custom_width=int(width), custom_height=int(height), frame_load_cap=frames(seconds))
+    for n in rg.values():
+        for key, v in list(n["inputs"].items()):
+            if isinstance(v, list) and len(v) == 2 and isinstance(v[0], str):
+                n["inputs"][key] = ["163", 0] if v[0] == "100" else ["mo:" + v[0], v[1]]
+    for n in g.values():
+        for key, v in list(n["inputs"].items()):
+            if v == ["105:91", 0]:
+                n["inputs"][key] = ["mo:17", 0]
+    g.update({"mo:" + k: n for k, n in rg.items()})
+    if keep and "mo:17" in g:
+        g["mo:trim"] = {"class_type": "ImageFromBatch",
+                        "inputs": {"image": g["mo:17"]["inputs"]["images"], "batch_index": 0, "length": int(keep)}}
+        g["mo:17"]["inputs"]["images"] = ["mo:trim", 0]
+    return g
 
 
 # MiniMax_H3_Direct-ai-Actor: one pass, 10 steps with the author's own sigma list

@@ -10,6 +10,7 @@ from applog import applog as _applog   # вызываемая функция, а
 import asyncio
 import catalog
 import customwf
+import ffrun
 import hashlib
 import json
 import os
@@ -21,14 +22,43 @@ import tempfile
 import time
 import traceback
 import updates
+import uuid
+import workflows as wf
 import zipfile
 from pathlib import Path
 from paths import DATA_DIR, ROOT
+
+# Режимы «2D анимации» - как в исходном разделе: одно и то же окно, но разные задачи.
+# Они не заменяют друг друга, поэтому страница показывает плюсы и минусы каждого, а не
+# «лучший режим по умолчанию»: по картинке считает только раздел, а движение из ролика
+# просит файлы «Референсов» и честный исходный ролик.
+ICON_MODES = {
+    "image": {
+        "title": "По картинке",
+        "what": "Картинка и слова: движение придумывает модель.",
+        "pros": "видео не нужно; герой остаётся таким, как на картинке; нужны только файлы самого раздела",
+        "cons": "точное движение не повторить: удар или прыжок модель делает «похожее», а не как в образце",
+        "fields": "icon",
+    },
+    "motion": {
+        "title": "Повтор движений из видео",
+        "what": "Герой с картинки, движение - из вашего ролика: темп, направление и позы повторяются.",
+        "pros": "повторяет движение кадра в кадр; движение можно взять из чужого ролика, игры или своего скетча",
+        "cons": "нужен ролик 3-10 секунд: один герой виден целиком, камера не двигается, фон однотонный; "
+                "нужны те же файлы моделей, что у раздела «Референсы»",
+        "fields": "icon-motion",
+        "classes": ("MiniMaxH3ReferenceToVideo", "VHS_LoadVideo"),
+        "core": ("MiniMaxH3ReferenceToVideo",),
+        "vhs": True,
+        "no_models": True,
+    },
+}
 
 KINDS = {
     # 3D: узел сохранения из пакета catalog.TD_PACK, четыре файла моделей на catalog.TD_GB ГБ
     "td": {"title": "3D-модель из картинки", "graph": catalog.TD_GRAPH, "classes": catalog.TD_CLASSES,
            "models": catalog.TD_MODELS, "packs": (catalog.TD_PACK,), "own": (), "make": True, "sub": "3D",
+           "fields": "td",
            "note": ""},
     # значки: граф большой (131 нода) и просит четыре узла, которых нет в ядре: два - свои
     # файлы программы, два - закреплённые пакеты. Ставятся кнопкой «Установить узлы».
@@ -36,10 +66,12 @@ KINDS = {
     # строкой в «Настройках» → «Модели» в группе игр, рядом с файлами 3D.
     "icon": {"title": "Анимированные значки", "graph": catalog.ICON_GRAPH, "classes": catalog.ICON_CLASSES,
              "models": catalog.ICON_MODELS, "packs": catalog.ICON_PACKS, "own": catalog.ICON_OWN, "make": True, "sub": "3D",
+             "modes": ICON_MODES,
              "note": "Узлы этого раздела программа ставит сама кнопкой «Установить узлы»: два узла - "
                      "свои файлы, два - пакетами, закреплёнными версией и контрольной суммой. Модель "
                      "движения (21 ГБ) скачивается в «Настройках» → «Модели», в группе «Модели и "
-                     "анимация для игр», той же кнопкой, что и файлы 3D."},
+                     "анимация для игр», той же кнопкой, что и файлы 3D. Режим «повтор движений из "
+                     "видео» берёт те же файлы, что раздел «Референсы»."},
 }
 
 # свои файлы узлов значков (лежат в app/icon_nodes, едут в сборке как данные)
@@ -117,6 +149,29 @@ FIELDS = {
     ),
 }
 
+# Настройки режима «повтор движений из видео». Вырезание фона, край, зацикливание и файлы
+# значков - те же узлы графа, что и в режиме «по картинке»: после склейки графа они общие,
+# поэтому поля берутся оттуда же, а не переписываются вторым списком (два списка всегда
+# разъезжаются). Свои у режима три поля, и в граф они не пишутся ("t": "run"): длительность
+# и размер становятся числами только когда известны ролик и картинка, а уточнение к движению
+# входит в текст запроса, который пишет программа.
+_ICON_SHARED = ("bg", "edge", "despill", "edgecolor", "seam", "side", "folder")
+FIELDS["icon-motion"] = (
+    {"k": "mdur", "t": "sel", "run": True, "label": "Длительность", "d": "auto",
+     "opts": (("auto", "Как в ролике (до 10 секунд)"), (3, "3 секунды"), (5, "5 секунд"), (10, "10 секунд - предел")),
+     "hint": "ролик длиннее 10 секунд обрезается: больше модель не считает"},
+    {"k": "mside", "t": "sel", "run": True, "label": "Размер видео", "d": "pic",
+     "opts": (("pic", "Как у картинки (до 768 px)"), (384, "384 px - быстрее"), (512, "512 px"), (768, "768 px - предел")),
+     "hint": "сторона округляется до кратной 32: иначе ядро падает на выборке"},
+    {"k": "subject", "t": "subject", "run": True, "label": "Уточнение к движению", "d": "",
+     "hint": "можно оставить пустым: движение берётся из ролика; сюда пишут только то, чего в ролике нет"},
+) + tuple(d for d in FIELDS["icon"] if d["k"] in _ICON_SHARED) + (
+    {"k": "rand", "t": "rand", "label": "Новый вариант каждый раз", "w": (("mo:11", "noise_seed"),),
+     "hint": "тогда номер варианта не используется"},
+    {"k": "seed", "t": "int", "label": "Номер варианта", "w": (("mo:11", "noise_seed"),),
+     "min": 0, "max": 9_000_000_000_000_000, "step": 1},
+)
+
 
 def _mk_write(graph, nid, fld, val, label, fixes):
     """Одно поле одного узла. Если поле связано с другим узлом (список-ссылка), трогать
@@ -155,7 +210,9 @@ def _mk_set_fields(key, graph, got, fixes):
                 _mk_write(graph, nid, fld, val, d["label"] + " - " + hit[1], fixes)
     for d in FIELDS.get(key, ()):
         k = d["k"]
-        if k not in (got or {}) or d["t"] in ("rand", "preset"):
+        # поля с "run" читает сборка графа (длительность и размер режима «из видео» нельзя
+        # записать в узел, пока не известны ролик и картинка), в узлы они не пишутся
+        if k not in (got or {}) or d["t"] in ("rand", "preset") or d.get("run"):
             continue
         raw = got[k]
         if d["t"] == "subject":
@@ -214,6 +271,10 @@ def _mk_fields_ui(key, graph):
         cur = ((graph.get(nid) or {}).get("inputs") or {}).get(fld) if nid else None
         if isinstance(cur, list):
             cur = None
+        # поля, у которого нет узла (оно рождается при сборке графа), показывается своим
+        # значением по умолчанию: страница обязана показывать ровно то, что уйдёт в ядро
+        if nid is None and "d" in d:
+            cur = d["d"]
         if d["t"] == "rand":
             cur = None
         elif d["t"] == "subject":
@@ -324,6 +385,10 @@ def _libs_install(py, names):
 
 FORMATS = ("glb", "obj", "fbx")
 MAX_PIC = 20 * 1024 * 1024
+# ролик с движениями для режима «повтор движений»: ядро читает его целиком, поэтому
+# 200 МБ - это не «сколько человек принёс», а предел, за которым расчёт встанет
+MAX_VIDEO = 200 * 1024 * 1024
+VIDEO_EXT = ("mp4", "mov", "webm", "mkv", "m4v", "avi")
 
 
 def _mk_sibling(root, fname):
@@ -423,6 +488,35 @@ def _mk_rel(root, fname):
     return ""
 
 
+def _vhs_pack():
+    """Пакет, который читает видео с движениями: закреплён там же, где для «Референсов»."""
+    p = next((x for x in catalog.NODE_PACKS if x["name"] == "ComfyUI-VideoHelperSuite"), None)
+    if not p:
+        return None
+    return {"name": p["name"], "title": "ComfyUI-VideoHelperSuite (читает видео с движениями)",
+            "repo": p["repo"], "commit": p["commit"], "classes": ("VHS_LoadVideo",), "libs": ()}
+
+
+def _mk_mode_view(kind, mode):
+    """Что нужно конкретному режиму раздела: узлы, пакеты, файлы моделей и список настроек.
+
+    «Повтор движений из видео» просит два узла сверх обычных (референсы и чтение видео) и пакет
+    VideoHelperSuite, но НЕ просит модель «первый и последний кадр»: её ветка в этом режиме не
+    считается. Сказать человеку «скачай 21 ГБ», когда эти файлы не нужны, - значит соврать.
+    Файлы же режима лежат в группе «Референсы»: те же модель и энкодер, что у «Клипа»."""
+    m = (kind.get("modes") or {}).get(mode) or {}
+    packs = list(kind.get("packs") or ())
+    if m.get("vhs"):
+        v = _vhs_pack()
+        if v:
+            packs.append(v)
+    return {"mode": mode, "fields": m.get("fields") or kind.get("fields") or "icon",
+            "classes": tuple(kind["classes"]) + tuple(m.get("classes") or ()),
+            "packs": tuple(packs), "own": tuple(kind.get("own") or ()),
+            "models": () if m.get("no_models") else tuple(kind.get("models") or ()),
+            "core": tuple(m.get("core") or ())}
+
+
 class MakerMixin:
     """Методы области «maker»: готовность режима и запуск 3D-графа."""
 
@@ -441,10 +535,10 @@ class MakerMixin:
                 return cand
         return None
 
-    async def _maker_nodes(self, kind):
+    async def _maker_nodes(self, classes):
         """Есть ли нужные узлы в движке: True/False, None - движок не ответил."""
         out = []
-        for cls in kind["classes"]:
+        for cls in classes:
             try:
                 status, got = await self.comfy_json("GET", f"/object_info/{cls}", timeout=15)
                 have = status == 200 and isinstance(got, dict) and cls in got
@@ -453,14 +547,14 @@ class MakerMixin:
             out.append({"cls": cls, "have": have})
         return out
 
-    def _maker_models(self, kind):
+    def _maker_models(self, models):
         """Файлы режима на диске. Ищем по имени файла во всей папке категории: программа
         складывает свои модели в подпапку MinimaxH3, человек - куда хочет, а ComfyUI видит
         файлы рекурсивно. Ссылку берём без подпапки: на Hugging Face эти файлы лежат прямо
         в папке категории (проверено HEAD-запросами, размеры совпали с каталогом)."""
         root = self._maker_models_root()
         out = []
-        for m in kind["models"]:
+        for m in models:
             folder = (root / m["folder"]) if root else None
             hit = next((p for p in folder.rglob(m["file"]) if p.is_file()), None) if folder and folder.is_dir() else None
             out.append({"file": m["file"], "folder": m["folder"], "size": m["size"],
@@ -470,53 +564,99 @@ class MakerMixin:
         return out
 
     async def h_maker_state(self, req):
-        """GET ?kind=td|icon: что установлено, чего не хватает и сколько это весит."""
+        """GET ?kind=td|icon&mode=image|motion: что установлено, чего не хватает и сколько это весит.
+
+        Готовность считается для того режима, на котором человек стоит: у «повтора движений»
+        свои узлы и свои файлы моделей, и светить ему отсутствующей моделью «первый и последний
+        кадр», которую он не использует, - значит гонять человека качать 21 ГБ впустую."""
         key = (req.query.get("kind") or "td").strip().lower()
         kind = KINDS.get(key)
         if not kind:
             return web.json_response({"error": "Не знаю такой режим"}, status=400)
         if self._maker_graph(kind) is None:
             return web.json_response({"error": "Файл графа не найден: " + kind["graph"]}, status=404)
-        nodes = await self._maker_nodes(kind)
-        models = self._maker_models(kind)
+        mode = (req.query.get("mode") or "image").strip().lower()
+        if mode not in (kind.get("modes") or {}):
+            mode = "image"
+        mv = _mk_mode_view(kind, mode)
+        if mode == "motion" and not self.model_names:
+            try:
+                await self.resolve_models()
+            except Exception:      # список моделей не готов - режим покажет файлы как «не известно»
+                pass
+        nodes = await self._maker_nodes(mv["classes"])
+        models = self._maker_models(mv["models"])
         # человек должен видеть, ОТКУДА берётся каждый недостающий узел: свой файл программы
         # или конкретный пакет со ссылкой, а не просто «нет»
         src = {}
-        for p in kind.get("packs") or ():
+        for p in mv["packs"]:
             for c in p.get("classes") or ():     # у пакета 3D списка узлов нет - был бы KeyError
                 src[c] = {"title": p["title"], "url": "https://github.com/" + p["repo"]}
-        own = set(kind.get("own") or ())
-        nodes = [dict(n, src=src.get(n["cls"]), own=n["cls"] in own) for n in nodes]
-        # подсказка не должна переживать то, для чего была написана: узлы поставлены, а текст
-        # всё ещё зовёт их ставить - поэтому про готовность говорим по факту текущего ответа
-        ready = bool(nodes) and all(n["have"] for n in nodes) and all(m["have"] for m in models)
+        own = set(mv["own"])
+        nodes = [dict(n, src=src.get(n["cls"]), own=n["cls"] in own, core=n["cls"] in mv["core"]) for n in nodes]
+        extra = self._mk_refs_files() if mode == "motion" else []
+        ready = (bool(nodes) and all(n["have"] for n in nodes) and all(m["have"] for m in models)
+                 and all(f["have"] for f in extra))
         note = kind["note"] if (kind["make"] or not ready) else (
             "Узлы этого раздела на месте. Расчёт пока выключен: его включим после первой проверки "
             "на живом кадре на вашей видеокарте - кнопка, которая обещает модель и падает "
             "на середине графа, честнее не делает.")
+        modes = [{"key": k, "title": v["title"], "what": v["what"], "pros": v["pros"], "cons": v["cons"],
+                  "need": v.get("need", "")} for k, v in (kind.get("modes") or {}).items()]
         return web.json_response({
             "kind": key, "title": kind["title"], "note": note, "nodes": nodes, "models": models,
-            "fields": _mk_fields_ui(key, self._maker_graph(kind)),
-            "gb": round(sum(m["size"] for m in kind["models"]) / 1e9, 1),
+            "mode": mode, "modes": modes, "mode_files": extra,
+            "mode_note": (kind.get("modes") or {}).get(mode, {}).get("need", ""),
+            "fields": _mk_fields_ui(mv["fields"], self._maker_graph(kind)),
+            "gb": round(sum(m["size"] for m in mv["models"]) / 1e9, 1)
+                  + round(sum(f["gb"] for f in extra), 1),
             "own": sorted(own),
             "packs": [{"name": p["name"], "title": p.get("title") or p["name"], "url": "https://github.com/" + p["repo"],
                        "classes": list(p.get("classes") or ()), "gb": round(sum(w["size"] for w in p.get("weights") or ()) / 1e9, 2)}
-                      for p in kind.get("packs") or ()],
+                      for p in mv["packs"]],
             "can_make": kind["make"], "nodes_ready": bool(nodes) and all(n["have"] for n in nodes),
-            "models_ready": all(m["have"] for m in models),
-            "unknown": any(n["have"] is None for n in nodes)})
+            "models_ready": all(m["have"] for m in models) and all(f["have"] for f in extra),
+            "unknown": any(n["have"] is None for n in nodes) or any(f["have"] is None for f in extra)})
+
+    def _mk_refs_files(self):
+        """Файлы, без которых «повтор движений из видео» не считается.
+
+        Это те же файлы, что у раздела «Референсы»: та же основная модель Singularity Ref2V,
+        тот же энкодер и оба VAE. Своего списка качать не просим - просили бы дважды об одном
+        и том же. Если список моделей ещё не прочитан, вердаём «не известно», а не «не хватает»."""
+        known = bool(self.model_names)
+        lost = {m["role"] for m in (getattr(self, "missing", None) or ())}
+        try:
+            choice = self.choice() or {}
+        except Exception:
+            choice = {}
+        out = []
+        for role in catalog.MODE_ROLES.get("refs", ()):
+            v = catalog.VARIANTS.get(role, {}).get(choice.get(role)) or {}
+            out.append({"role": role, "title": catalog.ROLE_TITLES.get(role, role),
+                        "file": (self.model_names or {}).get(role, ""),
+                        "have": (None if not known else role not in lost),
+                        "gb": round((v.get("size") or 0) / 1e9, 2)})
+        return out
 
     async def _mk_emit(self, text, pct=None, err=False):
         await self.broadcast({"type": "mkn", "state": "error" if err else ("done" if pct == 100 else "run"),
                               "label": text, "pct": pct})
 
     async def h_maker_nodes(self, req):
-        """POST: ставит узлы режима - свои файлы программы и недостающие пакеты, затем
-        перезапускает ComfyUI, потому что узлы читаются только при старте."""
-        kind = KINDS.get((req.query.get("kind") or "icon").strip().lower())
+        """POST ?kind=icon&mode=image|motion: ставит узлы режима - свои файлы программы и
+        недостающие пакеты, затем перезапускает ComfyUI, потому что узлы читаются только при старте.
+
+        Режим «повтор движений» просит сверх обычного ещё пакет чтения видео, поэтому список
+        пакетов берётся по режиму: иначе кнопка на этой странице поставила бы половину узлов."""
         key = (req.query.get("kind") or "icon").strip().lower()
+        kind = KINDS.get(key)
         if not kind or not (kind.get("own") or kind.get("packs")):
             return web.json_response({"error": "В этом режиме ставить узлы не нужно"}, status=400)
+        mode = (req.query.get("mode") or "image").strip().lower()
+        if mode not in (kind.get("modes") or {}):
+            mode = "image"
+        mv = _mk_mode_view(kind, mode)
         root = self.comfy_root()
         if not root:
             return web.json_response({"error": "Папка ComfyUI не найдена: укажите её в настройках"}, status=409)
@@ -524,11 +664,11 @@ class MakerMixin:
             return web.json_response({"error": "Идёт генерация: дождитесь её конца"}, status=409)
         if getattr(self, "mk_task", None) and not self.mk_task.done():
             return web.json_response({"error": "Установка узлов уже идёт"}, status=409)
-        have = {n["cls"]: n["have"] for n in await self._maker_nodes(kind)}
+        have = {n["cls"]: n["have"] for n in await self._maker_nodes(mv["classes"])}
         steps = []
-        if kind.get("own") and any(have.get(c) is not True for c in kind["own"]):
+        if mv["own"] and any(have.get(c) is not True for c in mv["own"]):
             steps.append(("own", None))
-        for p in kind.get("packs") or ():
+        for p in mv["packs"]:
             need = p.get("classes") or ()
             # пакет без списка узлов (3D) ставим, если не хватает хоть чего-то из режима;
             # пакет с файлами в папке моделей (вырезание) - ещё и когда этих файлов нет
@@ -689,7 +829,8 @@ class MakerMixin:
             if alt:
                 inp["file"] = alt
                 fixes.append("пример ролика из графа лежит не у вас - подставлен ваш " + alt
-                             + " (эта ветка выключена и не считается)")
+                             + "; на значок эта ветка не влияет, но ядро её всё равно прогоняет "
+                               "и кладёт свои файлы в video_alpha")
         return fixes
 
     def _mk_out(self, key):
@@ -798,26 +939,37 @@ class MakerMixin:
 
     async def _maker_make(self, req):
         """POST байтами картинки: картинка -> Trellis 2 -> файл модели. Файл забирает
-        jobs.finish_job (узел сохранения отдаёт путь строкой) и кладёт его в папку данных."""
+        jobs.finish_job (узел сохранения отдаёт путь строкой) и кладёт его в папку данных.
+
+        У «2D анимации» два режима, и оба считаются по-настоящему. «По картинке» берёт одну
+        картинку и придумывает движение по словам. «Повтор движений из видео» берёт картинку
+        героя И ролик: к графу значков добавляется граф «Референсов», поэтому движение
+        повторяет кадры ролика, а не додумывается. Режимы не заменяют друг друга, и второй не
+        имеет права молча превращаться в первый."""
         key = (req.query.get("kind") or "td").strip().lower()
         kind = KINDS.get(key)
         if not kind or not kind["make"]:
             return web.json_response({"error": "Этот режим пока только показывает готовность"}, status=400)
         if not self.comfy_root():
             return web.json_response({"error": "Папка ComfyUI не найдена"}, status=409)
-        data = await self._maker_body(req)
+        mode = (req.query.get("mode") or "image").strip().lower()
+        if mode not in (kind.get("modes") or {}):
+            mode = "image"
+        mv = _mk_mode_view(kind, mode)
+        bodies = await self._maker_bodies(req)
+        fname, data = bodies.get("file") or ("", b"")
         if not data:
             return web.json_response({"error": "пустой файл"}, status=400)
         if len(data) > MAX_PIC:
             return web.json_response({"error": "картинка больше %d МБ" % (MAX_PIC // 1024 // 1024)}, status=413)
-        lost_nodes = [n["cls"] for n in await self._maker_nodes(kind) if n["have"] is False]
+        lost_nodes = [n["cls"] for n in await self._maker_nodes(mv["classes"]) if n["have"] is False]
         if lost_nodes:
             return web.json_response({"error": "В ComfyUI нет узлов: " + ", ".join(lost_nodes)
-                                      + ". Ставится пакет " + ", ".join(p["name"] for p in kind["packs"])
+                                      + ". Ставится пакет " + ", ".join(p["name"] for p in mv["packs"])
                                       + " - его нужно положить в custom_nodes."}, status=409)
-        lost = [m["file"] for m in self._maker_models(kind) if not m["have"]]
+        lost = [m["file"] for m in self._maker_models(mv["models"]) if not m["have"]]
         if lost:
-            return web.json_response({"error": "Не хватает файлов моделей (" + str(kind_gb(kind))
+            return web.json_response({"error": "Не хватает файлов моделей (" + str(kind_gb(mv["models"]))
                                       + " ГБ): " + ", ".join(lost)
                                       + ". Они скачиваются кнопками в «Настройках» → «Модели»."}, status=409)
         graph = self._maker_graph(kind)
@@ -828,22 +980,32 @@ class MakerMixin:
         except ValueError:
             got = {}
         fixes = []
+        sub = ""
+        if key == "icon" and mode == "motion":
+            # поля этого режима пишут уже в склеенный граф: узел номера варианта рождается при
+            # добавлении графа «Референсов», до этого писать в него некуда
+            graph, err, sub = await self._mk_motion_graph(graph, got if isinstance(got, dict) else {},
+                                                          fname, data, *(bodies.get("ref") or ("", b"")))
+            if err is not None:
+                return err
         if isinstance(got, dict):
-            _mk_set_fields(key, graph, got, fixes)
+            _mk_set_fields(mv["fields"], graph, got, fixes)
         fixes += self._mk_fit_graph(kind, graph)
         if fixes:
             _applog("раздел «" + kind["title"] + "»: граф подогнан под файлы на диске - " + "; ".join(fixes))
         img = _one(graph, "LoadImage")
         if not img:
             return web.json_response({"error": "В графе нет ноды картинки"}, status=500)
-        fd = FormData()
-        fd.add_field("image", data, filename="kadr-3d.png", content_type="image/png")
-        fd.add_field("type", "input")
-        fd.add_field("overwrite", "true")
-        status, res = await self.comfy_json("POST", "/upload/image", data=fd)
-        if status != 200:
-            return web.json_response({"error": "Не удалось передать картинку в ComfyUI"}, status=400)
-        graph[img]["inputs"]["image"] = res["name"] if isinstance(res, dict) else "kadr-3d.png"
+        if not (key == "icon" and mode == "motion"):
+            # в режиме «из видео» картинка и ролик ушли в ядро при сборке графа
+            fd = FormData()
+            fd.add_field("image", data, filename="kadr-3d.png", content_type="image/png")
+            fd.add_field("type", "input")
+            fd.add_field("overwrite", "true")
+            status, res = await self.comfy_json("POST", "/upload/image", data=fd)
+            if status != 200:
+                return web.json_response({"error": "Не удалось передать картинку в ComfyUI"}, status=400)
+            graph[img]["inputs"]["image"] = res["name"] if isinstance(res, dict) else "kadr-3d.png"
         save = _one(graph, "SSave3D")
         fmt = (req.query.get("format") or "glb").strip().lower()
         if fmt not in FORMATS:
@@ -859,14 +1021,123 @@ class MakerMixin:
             # и работа выглядела как успех без всякого результата
             graph[save]["inputs"]["autosave"] = True
             graph[save]["inputs"]["filename_prefix"] = "kadr-" + re.sub(r"[^\w\-]+", "-", str(req.query.get("name") or "model"))[:32]
-        what = "3D-модель из картинки (Trellis 2)" if key == "td" else "Живой значок из картинки"
+        what = ("3D-модель из картинки (Trellis 2)" if key == "td"
+                else "Живой значок: движение из видео" if mode == "motion" else "Живой значок из картинки")
         meta = {"mode": "td" if key == "td" else "video", "seed": 0,
                 "prompt": (what + ("" if not fixes else " · " + "; ".join(fixes)))[:220], "len": 0,
-                "q": "", "res": ""}
+                "q": "", "res": "", "sub": sub}
         if key == "td":
             # формат нужен только сетке: значок в Библиотеке не должен получать ярлык GLB
             meta["td"] = {"format": fmt}
         return await self.queue(graph, customwf.stage_map(graph), meta)
+
+    def _mk_probe(self, raw, name):
+        """Ширина, высота и длина файла: ffmpeg читает заголовки сам, ffprobe программе не нужен.
+        Режиму «повтор движений» нужны обе: размер значка берут из картинки героя, а длительность -
+        из ролика. Нули и None - файл не открылся: вызывающий честно об этом скажет."""
+        ff = self._ffmpeg()
+        if not ff:
+            return 0, 0, None
+        ext = re.sub(r"[^\w]", "", Path(name or "").suffix.lower())[:5]
+        tmp = Path(tempfile.gettempdir()) / ("kadr_probe_%s.%s" % (uuid.uuid4().hex[:8], ext or "bin"))
+        w = h = 0
+        dur = None
+        try:
+            tmp.write_bytes(raw)
+            w, h = ffrun.probe_size(ff, tmp)
+            dur = ffrun.probe_duration(ff, tmp)
+        except OSError:
+            pass
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return w, h, dur
+
+    async def _mk_upload(self, raw, name, content_type):
+        """Кладёт файл в папку input ядра и отдаёт имя, под которым его видят узлы. Имя своё и
+        неповторимое: узел чтения видео список подпапок не обходит, а одно и то же имя два
+        соседних расчёта путало бы."""
+        stem = re.sub(r"[^\w\-]", "-", Path(name or "file").stem)[:24] or "file"
+        ext = re.sub(r"[^\w]", "", Path(name or "").suffix.lower())[:5]
+        fd = FormData()
+        fd.add_field("image", raw, filename="kadr-%s-%s.%s" % (stem, uuid.uuid4().hex[:6], ext or "bin"),
+                     content_type=content_type)
+        fd.add_field("type", "input")
+        fd.add_field("overwrite", "true")
+        status, res = await self.comfy_json("POST", "/upload/image", data=fd)
+        if status != 200 or not isinstance(res, dict):
+            return ""
+        return res.get("name") or ""
+
+    async def _mk_motion_graph(self, graph, got, pic_name, pic, vid_name, vid):
+        """Сборка графа для «повтор движений из видео»: (граф, ошибка, подпись режима).
+
+        Каждая ошибка названа словами - молча подставить режим «по картинке» вместо ролика
+        значок не имеет права: человек ждёт движение из своего видео и получит чужое.
+        """
+        ext = re.sub(r"[^\w]", "", Path(vid_name or "").suffix.lower())
+        if ext not in VIDEO_EXT:
+            return None, web.json_response({"error": "Нужен ролик с движениями: mp4, mov, webm или mkv"}, status=400)
+        if len(vid) > MAX_VIDEO:
+            return None, web.json_response({"error": "ролик больше %d МБ" % (MAX_VIDEO // 1024 // 1024)}, status=413)
+        lost = [f["title"] for f in self._mk_refs_files() if f["have"] is False]
+        if lost:
+            return None, web.json_response({"error": "Режиму «повтор движений из видео» нужны файлы раздела "
+                                                      "«Референсы» - те же, что у «Клипа»: " + ", ".join(lost)
+                                                      + ". Скачиваются в «Настройках» → «Модели»."}, status=409)
+        if not self.model_names:
+            await self.resolve_models()
+        pw, ph, _ = self._mk_probe(pic, pic_name)
+        if not pw:
+            return None, web.json_response({"error": "Картинку героя не прочитать: сохраните её PNG или JPG"}, status=400)
+        _, _, dur = self._mk_probe(vid, vid_name)
+        want = str(got.get("mdur") or "auto")
+        try:
+            seconds = float(want) if want not in ("auto", "") else (dur or 3.0)
+        except ValueError:
+            seconds = dur or 3.0
+        seconds = min(10.0, max(3.0, seconds))
+        keep = 0
+        if dur:
+            # ролик короче того, что считает модель: лишние кадры выбрасываем, иначе значок
+            # доигрывает движение, которого в ролике не было
+            vid_frames = wf.frames(min(dur, seconds))
+            keep = vid_frames if vid_frames < wf.frames(seconds) else 0
+        big = max(pw, ph)
+        side = str(got.get("mside") or "pic")
+        lim = big if side in ("pic", "") else min(big, _mk_int(side, 512))
+        scale = min(1.0, (lim or big) / big)
+        width, height = _even32(pw * scale), _even32(ph * scale)
+        pic_id = await self._mk_upload(pic, pic_name or "geroy.png", "image/png")
+        vid_id = await self._mk_upload(vid, vid_name or "dvizhenie.mp4", "video/mp4")
+        if not pic_id or not vid_id:
+            return None, web.json_response({"error": "Не удалось передать файлы в ComfyUI"}, status=400)
+        img = _one(graph, "LoadImage")
+        g = wf.icons_motion_graph(graph, self.model_names,
+                                  wf.icons_motion_prompt(str(got.get("subject") or "")),
+                                  width, height, seconds, random.randrange(2 ** 50), vid_id, keep)
+        if img in g:
+            g[img]["inputs"]["image"] = pic_id
+        sub = ("движение из видео · %.0f с · %d×%d" % (seconds, width, height)
+               + ("" if not keep else " · обрезано по ролику"))
+        _applog("раздел «2D анимация»: режим «повтор движений» - ролик %.2f с, значок %d×%d, %d кадров"
+                % (dur or 0, width, height, keep or wf.frames(seconds)))
+        return g, None, sub
+
+    @staticmethod
+    async def _maker_bodies(req):
+        """Файлы из формы: {имя поля: (имя файла, байты)}. У значков их два - картинка героя и
+        ролик с движениями; раньше читался только первый, и второй молча терялся. Голые байты
+        (страница старше) считаются картинкой."""
+        out = {}
+        if req.content_type == "multipart/form-data":
+            async for part in await req.multipart():
+                if part.name in ("file", "ref"):
+                    out[part.name] = (part.filename or "", await part.read())
+            return out
+        return {"file": ("", await req.read())}
 
     @staticmethod
     async def _maker_body(req):
@@ -879,5 +1150,19 @@ class MakerMixin:
         return await req.read()
 
 
+def _mk_int(v, default):
+    try:
+        return int(float(str(v).replace(",", ".")))
+    except (TypeError, ValueError):
+        return default
+
+
+def _even32(v):
+    """Сторона, кратная 32: ядро округляет кадр до 32 и падает на некруглом размере."""
+    return max(32, int(round(max(64, v) / 32.0)) * 32)
+
+
 def kind_gb(kind):
-    return round(sum(m["size"] for m in kind["models"]) / 1e9, 1)
+    """Сколько это весит в гигабайтах: подходит и режим (kind), и просто список файлов."""
+    models = kind["models"] if isinstance(kind, dict) else kind
+    return round(sum(m["size"] for m in models) / 1e9, 1)

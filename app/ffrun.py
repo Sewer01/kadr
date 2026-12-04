@@ -42,6 +42,24 @@ def probe_duration(ff, src):
         return None
 
 
+def probe_size(ff, src):
+    """Ширина и высота картинки или видео: ffmpeg сам печатает строку «Video: … 632x632», ffprobe
+    не нужен (тот же приём, что с длиной выше). Нужно разделу «2D анимация»: в режиме «повтор
+    движений из видео» размер будущего значка берут из картинки героя, а не выдумывают - квадратом
+    из головы он растянет персонажа. (0, 0), если файл не открылся или это не картинка."""
+    try:
+        r = _sub_run([ff, "-hide_banner", "-i", str(src), "-t", "0.05", "-f", "null", "-"], 60, Path(str(src)).parent)
+    except Exception:   # декодер не запустился или не успел
+        return 0, 0
+    m = re.search(r"Video:[^;]*?(\d{2,5})x(\d{2,5})", (r.stderr or "") + (r.stdout or ""))
+    if not m:
+        return 0, 0
+    try:
+        return int(m.group(1)), int(m.group(2))
+    except ValueError:
+        return 0, 0
+
+
 def loudnorm_bed(ff, src, dst):
     """Ровная по громкости копия фоновой музыки: два прохода ffmpeg loudnorm. Первый измеряет файл,
     второй применяет ровно измеренные значения, поэтому трек приходит к одной заданной громкости
