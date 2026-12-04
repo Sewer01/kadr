@@ -119,10 +119,17 @@ ICON_MODELS = (
      "size": 20_970_379_616, "repo": "Comfy-Org/MiniMax-H3", "page": "https://huggingface.co/Comfy-Org/MiniMax-H3"},
 )
 ICON_PACKS = (
+    # Файл вырезания лежит в папке моделей ядра (здесь это models/RMBG/RMBG-2.0), а не внутри
+    # пакета: без него узел сам идёт за ним на Hugging Face и зависает на пустой загрузке - на
+    # этом встали «анимированные значки» впервые. Префикс "@models/" означает «папка моделей».
     {"name": "comfyui-rmbg", "title": "ComfyUI-RMBG", "repo": "1038lab/ComfyUI-RMBG",
      "zip": "https://cdn.comfy.org/ailab/comfyui-rmbg/3.0.0/node.zip", "size": 3361959,
      "sha": "eb09e23f3775802483c899eb7edf225822fec08fec778b1267540bca788262d9",
-     "classes": ("RMBG",), "libs": ("timm",), "weights": ()},
+     "classes": ("RMBG",), "libs": ("timm",),
+     "weights": ({"file": "model.safetensors", "sub": "@models/RMBG/RMBG-2.0", "size": 884_878_856,
+                  "url": "https://huggingface.co/1038lab/RMBG-2.0/resolve/main/model.safetensors"},
+                 {"file": "config.json", "sub": "@models/RMBG/RMBG-2.0", "size": 405,
+                  "url": "https://huggingface.co/1038lab/RMBG-2.0/resolve/main/config.json"})},
     {"name": "matanyone", "title": "ComfyUI-MatAnyone2", "repo": "pq-yang/MatAnyone2",
      "zip": "https://cdn.comfy.org/fuoumarinas/matanyone/2.1.4/node.zip", "size": 1059243,
      "sha": "e455447e4a1f5560c66d8b91ba3194a651d514aad837b9e1e30a98771c193575",

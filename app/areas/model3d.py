@@ -45,6 +45,25 @@ KINDS = {
 OWN_NODE_FILES = ("loop_cleanup.py", "telegram_sticker_webm.py")
 
 
+def _pack_weights_missing(root, p):
+    """Файлы пакета, которые лежат не в папке нод, а в папке моделей ядра («@models/...»).
+    Если их нет, пакет всё равно нужно ставить: иначе узел пойдёт за своим файлом сам и
+    зависнет на пустой загрузке с Hugging Face - именно так встали «анимированные значки»."""
+    if not root or not (p.get("weights") or ()):
+        return False
+    for w in p["weights"]:
+        sub = w.get("sub") or ""
+        into = (Path(root) / "ComfyUI" / "models" / sub[len("@models/"):]) if sub.startswith("@models/") \
+            else (Path(root) / "ComfyUI" / "custom_nodes" / p["name"] / sub)
+        f = into / w["file"]
+        try:
+            if not f.is_file() or (w.get("size") and f.stat().st_size != w["size"]):
+                return True
+        except OSError:
+            return True
+    return False
+
+
 def _sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -316,8 +335,10 @@ class MakerMixin:
             steps.append(("own", None))
         for p in kind.get("packs") or ():
             need = p.get("classes") or ()
-            # пакет без списка узлов (3D) ставим, если не хватает хоть чего-то из режима
-            if (any(have.get(c) is not True for c in need) if need else any(v is not True for v in have.values())):
+            # пакет без списка узлов (3D) ставим, если не хватает хоть чего-то из режима;
+            # пакет с файлами в папке моделей (вырезание) - ещё и когда этих файлов нет
+            if (any(have.get(c) is not True for c in need) if need else any(v is not True for v in have.values())) \
+                    or _pack_weights_missing(root, p):
                 steps.append(("pack", p))
         if not steps:
             return web.json_response({"error": "Все узлы уже на месте"}, status=400)
@@ -377,7 +398,12 @@ class MakerMixin:
             await asyncio.to_thread(_unzip_pack, arch, dest)
             arch.unlink(missing_ok=True)
         for w in p.get("weights") or ():
-            into = dest / w["sub"]
+            sub = w.get("sub") or ""
+            # "@models/..." - файл принадлежит не папке нод, а папке моделей ядра: узел ищет
+            # его там, и если файла нет, идёт за ним на Hugging Face сам. Своей загрузкой он
+            # зависает на пустом месте (так и случилось с RMBG-2.0), поэтому качаем мы.
+            into = ((Path(root) / "ComfyUI" / "models" / sub[len("@models/"):]) if sub.startswith("@models/")
+                    else (dest / sub))
             into.mkdir(parents=True, exist_ok=True)
             f = into / w["file"]
             if f.is_file() and f.stat().st_size == w["size"]:
