@@ -42,9 +42,18 @@ export function renderModels(s) {
     return;
   }
   MD_ENGINE = s.engine;
-  const req = s.models.filter(m => m.needed);   // optional files are listed too, but they must not make the counter look broken
-  const have = req.filter(m => m.have).length;
-  $('#modelsBadge').textContent = `${have} / ${req.length}`; $('#modelsBadge').hidden = false;
+  /* счётчик на кнопке «Настройки» берёт выборку от программы (m.counts): нужные режимам файлы
+     плюс комплект «3D». По старому считались только нужные - и кнопка показывала «34 / 34»,
+     хотя раздел «3D» не собран: четыре файла никто в выборку не брал */
+  const counted = s.models.filter(m => m.counts === undefined ? m.needed : !!m.counts);
+  const have = counted.filter(m => m.have).length;
+  const nofile = counted.filter(m => !m.have);
+  const badge = $('#modelsBadge');
+  badge.textContent = `${have} / ${counted.length}`;
+  badge.title = counted.length && !nofile.length ? 'Все нужные файлы на месте'
+    : `Не хватает ${nofile.length} файл(ов) на ${GB(nofile.reduce((a, m) => a + (m.size || 0), 0))}: `
+      + nofile.map(m => m.file).join(', ');
+  badge.hidden = false;
   const miss = s.models.filter(m => !m.have).map(m => m.role).sort().join(',');
   if (window._missSig !== undefined && window._missSig !== miss && window.refreshMdl) window.refreshMdl();
   window._missSig = miss;
@@ -86,15 +95,23 @@ export function renderModels(s) {
     const about = k === '_extra' ? 'ставятся по желанию'
       : k === 'game' ? (bad ? 'без них раздел «3D» не считает: не хватает ' + bad + ' из ' + list.length : 'всё на месте - можно делать модель')
       : (bad ? bad + ' не хватает' : 'всё на месте');
+    /* комплект доказывается одной кнопкой: четыре файла одного режима качаются вместе,
+       а не четырьмя кликами по строкам, которые ещё надо найти внизу списка */
+    const kit = k === 'game' && bad
+      ? `<button class="btn mini pri" type="button" style="margin-left:10px" data-dlkit="${list.filter(m => !m.have).map(m => m.role).join(',')}" title="Скачать все недостающие файлы раздела «3D» сразу">Скачать комплект (${bad}, ${GB(list.filter(m => !m.have).reduce((a, m) => a + (m.size || 0), 0))})</button>`
+      : '';
     return `<div class="mg"><b>${title}</b>`
-      + `<small>${got} из ${list.length} · ${about}</small></div>`
+      + `<small>${got} из ${list.length} · ${about}</small>${kit}</div>`
       + list.map(mRow).join('');
   }).join('');
   $('#mdFix').hidden = s.engine !== 'managed' || s.models.every(m => m.have || !m.modes.length);
   MD_EXT = s.engine === 'external';
   $('#mdMirror').checked = !!s.hf_mirror;
   MD_EXTDIR = (s.paths && s.paths.ext_models) || '';
-  const need = s.models.filter(m => !m.have && m.modes.some(x => (s.modes || []).includes(x)));
+  /* «Скачать недостающие» для своего ComfyUI берёт ту же выборку, что и счётчик: кнопка
+     показывает число и размер, поэтому 8 ГБ комплекта человека не застанут врасплох */
+  const need = s.models.filter(m => !m.have && (m.counts === undefined
+    ? m.modes.some(x => (s.modes || []).includes(x)) : !!m.counts));
   setMdNeed(need.map(m => m.role));
   $('#mdFixExt').hidden = s.engine !== 'external' || !need.length;
   if (need.length) $('#mdModelsCard').classList.remove('collapsed');   // a missing file has to be seen, not hidden behind a folded card

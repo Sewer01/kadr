@@ -153,12 +153,16 @@ class StatusMixin:
         seen_ok = not getattr(self, "models_slow", False) and not getattr(self, "models_error", "")
         found = getattr(self, "model_found", set()) or set()
         has_file = (lambda role: role in found) if seen_ok else (lambda role: role not in missing)
+        # счётчик на кнопке «Настройки» (counts) считает то, без чего открытый раздел не
+        # считает: нужные режимам файлы плюс комплект «3D». Раньше в выборку попадали только
+        # нужные, и четыре файла 3D были невидимы: «34 / 34» при неполном разделе.
         models = [{"role": role, "title": catalog.ROLE_TITLES.get(role, role), "name": getattr(self, "model_names", {}).get(role, ""),
                    "category": catalog.VARIANTS[role][variant]["category"],
                    "folder": catalog.VARIANTS[role][variant]["category"], "marks": catalog.marks_text(role),
                    "file": catalog.VARIANTS[role][variant]["file"], "url": engine.mirrored(catalog.VARIANTS[role][variant]["url"]),
                    "size": catalog.VARIANTS[role][variant]["size"], "have": has_file(role),
-                   "needed": role in needed, "picked": role in (self.config.get("model_pick") or {}),
+                   "needed": role in needed, "counts": role in needed or role in catalog.GAME_ROLES,
+                   "picked": role in (self.config.get("model_pick") or {}),
                    "modes": [m for m, roles in catalog.MODE_ROLES.items() if role in roles],
                    "lic": catalog.license_of(catalog.VARIANTS[role][variant]["url"])[0],
                    "lic_note": catalog.license_of(catalog.VARIANTS[role][variant]["url"])[1],

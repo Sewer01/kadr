@@ -1788,6 +1788,8 @@ export function hGripAfter(host, key, o) {
 // download page / file name of a model
 $('#mlist').addEventListener('click', async e => {
   const dn = e.target.closest('[data-dlnow]'); if (dn) { mdStart([dn.dataset.dlnow]); return; }
+  /* кнопка в заголовке группы: качает сразу весь комплект, роли перечислены в атрибуте */
+  const dk = e.target.closest('[data-dlkit]'); if (dk) { mdStart((dk.dataset.dlkit || '').split(',').filter(Boolean)); return; }
   const cu = e.target.closest('[data-copyurl]');
   if (cu) { const u = cu.dataset.copyurl; copyText(u, 'Ссылка скопирована: вставьте её в менеджер загрузок'); return; }
   const d = e.target.closest('[data-dlmodel]'), c = e.target.closest('[data-copyname]'), f = e.target.closest('.mf');

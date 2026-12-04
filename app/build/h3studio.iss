@@ -1,6 +1,6 @@
 ; Inno Setup script: ISCC.exe app\build\h3studio.iss  (after the PyInstaller build)
 #define AppName "Kadr"
-#define AppVersion "2.2.168"
+#define AppVersion "2.2.169"
 #define AppExe "Kadr.exe"
 
 [Setup]
