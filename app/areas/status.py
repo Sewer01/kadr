@@ -214,6 +214,8 @@ class StatusMixin:
             # какие файлы относятся к играм и анимации: отдельная группа в списке, чтобы
             # комплект 3D не терялся среди «дополнительных файлов»
             "game_roles": list(catalog.GAME_ROLES),
+            # живое состояние закачки: полоса в строке модели живёт и без кнопки, которая её начала
+            "downloading": getattr(self, "dl_state", None),
             "models_error": getattr(self, "models_error", None),
             "models_slow": bool(getattr(self, "models_slow", False)),
             "comfy": self.comfy,

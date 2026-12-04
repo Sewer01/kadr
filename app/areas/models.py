@@ -67,6 +67,9 @@ class ModelsMixin:
         async def run():
             total = sum(e["size"] for e in entries)
             base = 0
+            # «что качается прямо сейчас» видит страница: полоса в строке модели должна
+            # появляться, даже если закачку начали не оттуда или окно открыли заново
+            self.dl_state = {"roles": roles, "index": 1, "count": len(entries), "done": 0, "total": total}
             try:
                 for i, e in enumerate(entries):
                     dest = p / e["category"] / Path(e["name"].replace("\\", "/"))
@@ -75,15 +78,20 @@ class ModelsMixin:
                     async def emit_overall(ev, base=base, idx=i, label=label):
                         if ev.get("done") is not None:
                             ev = dict(ev, overall_done=base + ev["done"], overall_total=total, index=idx + 1, count=len(entries), label=label)
+                            self.dl_state = {"roles": roles, "index": idx + 1, "count": len(entries),
+                                             "done": ev["overall_done"], "total": total}
                         await emit(ev)
                     inst.emit = emit_overall
                     await inst.download(e["url"], dest, "models", label, e["size"], sha256=catalog.file_sha256(e["url"]))
                     base += e["size"]
                 await self.resolve_models()
+                self.dl_state = None
                 await self.broadcast({"type": "mdl", "state": "done", "label": "Готово: файлы скачаны и лежат в вашей папке моделей"})
             except engine.Cancelled:
+                self.dl_state = None
                 await self.broadcast({"type": "mdl", "state": "error", "label": "Скачивание остановлено. Скачанное сохранено: нажмите «Скачать» снова, и оно продолжится."})
             except Exception as ex:
+                self.dl_state = None
                 await self.broadcast({"type": "mdl", "state": "error", "label": str(ex)[:300]})
         self.dl_task = asyncio.create_task(run())
         return web.json_response({"ok": True, "folder": str(p), "count": len(entries), "size": sum(e["size"] for e in entries)})

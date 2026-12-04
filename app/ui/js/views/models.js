@@ -15,18 +15,43 @@ export let MD_EXT = false;
 /* Прогресс скачивания по ролям. Верхняя полоса (карточка «Скачивание в вашу папку моделей»)
    уезжает за край, когда человек стоит у строки внизу списка: он жмёт «Скачать», предупреждение
    показывается и исчезает, и непонятно, идёт ли работа вообще. Поэтому мини-полоса живёт в
-   самой строке модели и обновляется каждым событием скачивания. */
+   самой строке модели и обновляется каждым событием скачивания.
+
+   Полосу вставляем в строку сами: список моделей перерисовывается только новым статусом, а во
+   время скачивания статус не приходит - полагаться на перерисовку значило бы, что после
+   нажатия человек не видит ничего (на этом первая версия и провалилась). */
 const MD_PROG = {};      // роль -> {pct, txt}
+const MD_TITLE = {};     // подпись файла из события -> роль: чтобы найти строку для полосы
 let MD_SET = [];         // роли, которые качает последняя нажатая кнопка
+
+const mdBarHtml = (role, p) => `<div class="hint" data-prog="${role}" style="grid-column:1/-1;display:flex;align-items:center;gap:8px;margin-top:4px">
+  <span style="flex:1;min-width:120px;height:6px;border-radius:5px;background:var(--bg-2);overflow:hidden"><i style="display:block;height:100%;width:${Math.max(0, Math.min(100, p.pct))}%;background:var(--grad);transition:width .4s"></i></span>
+  <span class="pr-txt" style="white-space:nowrap">${esc(p.txt)}</span></div>`;
 
 function mdPaintProg() {
   Object.keys(MD_PROG).forEach(role => {
-    const el = document.querySelector('[data-prog="' + role + '"]');
-    if (!el) return;
     const p = MD_PROG[role];
+    let el = document.querySelector('[data-prog="' + role + '"]');
+    if (!el) {   // полосы в строке ещё нет - заводим её прямо сейчас
+      const row = document.querySelector('[data-dlnow="' + role + '"]')?.closest('.m');
+      if (!row) return;
+      row.insertAdjacentHTML('beforeend', mdBarHtml(role, p));
+      el = row.querySelector('[data-prog="' + role + '"]');
+    }
+    if (!el) return;
     el.querySelector('i').style.width = Math.max(0, Math.min(100, p.pct)) + '%';
     el.querySelector('span.pr-txt').textContent = p.txt;
   });
+}
+/* полоса нужна только на время работы: гасим её, а строку перекрасит следующий статус */
+function mdDropProg(later) {
+  setTimeout(() => {
+    Object.keys(MD_PROG).forEach(r => {
+      delete MD_PROG[r];
+      document.querySelector('[data-prog="' + r + '"]')?.remove();
+    });
+    MD_SET = [];
+  }, later);
 }
 export function renderModels(s) {
   if (s.models_error) {
@@ -54,6 +79,21 @@ export function renderModels(s) {
     : `Не хватает ${nofile.length} файл(ов) на ${GB(nofile.reduce((a, m) => a + (m.size || 0), 0))}: `
       + nofile.map(m => m.file).join(', ');
   badge.hidden = false;
+  s.models.forEach(m => { MD_TITLE[m.title] = m.role; });   // события скачивания приходят с подписью
+  /* Программа знает, что качается прямо сейчас. Полоса в строке ставится по этим цифрам,
+     поэтому она есть и когда закачку начали не отсюда (экран установки), и когда окно
+     открыли заново посреди скачивания, и если живая связь с сервером потеряна */
+  const D = s.downloading;
+  if (D && Array.isArray(D.roles) && D.roles.length) {
+    MD_SET = D.roles.slice();
+    const i = Math.max(0, (D.index || 1) - 1);
+    D.roles.forEach((role, n) => {
+      MD_PROG[role] = n < i ? { pct: 100, txt: 'файл на месте' }
+        : n > i ? { pct: 0, txt: 'ждёт своей очереди' }
+        : { pct: D.total ? Math.min(100, (D.done || 0) / D.total * 100) : 0,
+            txt: `${GB(D.done || 0)} из ${GB(D.total)}${D.roles.length > 1 ? ` · файл ${D.index} из ${D.roles.length}` : ''}` };
+    });
+  }
   const miss = s.models.filter(m => !m.have).map(m => m.role).sort().join(',');
   if (window._missSig !== undefined && window._missSig !== miss && window.refreshMdl) window.refreshMdl();
   window._missSig = miss;
@@ -62,15 +102,9 @@ export function renderModels(s) {
      а остальные режимы перечислены в самой строке */
   const MNAME = { video: 'Видео', lipsync: 'Клип', refs: 'Видеостудия', actor: 'Актёр', swap: 'Замена', action: 'Экшн-видео', actionsc: 'Экшн фильм', h3img: 'Изображения MiniMax H3 Image', long: 'Киностудия', krea: 'Изображение по тексту', kreareal: 'Изображение по тексту: реализм', qwen: 'Изменение изображения', flux: 'Изменение изображения: FLUX.2 (в коммерцию)', upscale: 'Апскейлинг видео и изображений', relayvsr: 'Апскейлинг видео · быстро (RelayVSR)' };
   /* строка модели знает только свою роль, поэтому полоса рисуется, если для этой роли есть
-     прогресс: 0% с надписью «готовится» появляется сразу после нажатия, дальше её двигает
-     каждое событие скачивания */
-  const miniBar = m => {
-    const p = MD_PROG[m.role];
-    if (!p) return '';
-    return `<div class="hint" data-prog="${m.role}" style="grid-column:1/-1;display:flex;align-items:center;gap:8px;margin-top:4px">
-      <span style="flex:1;min-width:120px;height:6px;border-radius:5px;background:var(--bg-2);overflow:hidden"><i style="display:block;height:100%;width:${Math.max(0, Math.min(100, p.pct))}%;background:var(--grad);transition:width .4s"></i></span>
-      <span class="pr-txt" style="white-space:nowrap">${esc(p.txt)}</span></div>`;
-  };
+     прогресс: при перерисовке списка она восстанавливается из MD_PROG тем же кодом, что и
+     вставка в живую строку */
+  const miniBar = m => (MD_PROG[m.role] ? mdBarHtml(m.role, MD_PROG[m.role]) : '');
   const mRow = m => {
     const optional = !m.modes.length;
     const st = m.have ? '<span class="st ok">, загружено</span>' : optional ? '<span class="st opt" title="Без этого файла разделы работают; он добавляет возможность. Нажмите «Скачать», чтобы взять его.">по желанию</span>' : '<span class="st miss" title="Этот файл нужен выбранным разделам. Нажмите «Докачать недостающие» или «Скачать».">нет файла</span>';
@@ -445,17 +479,21 @@ export async function mdStart(roles) {
   let folder = MD_EXTDIR;
   // only someone running their own ComfyUI has to say where models live; our own copy is known
   if (!folder && typeof MD_EXT !== 'undefined' && MD_EXT) { folder = await mdAskFolder(); if (!folder) return; }
+  /* полосу заводим до ответа сервера: отклик на нажатие человек должен видеть сразу, а не
+     тогда, когда программа получит «папку нашёл, задача поставлена» */
+  MD_SET = (roles || []).slice();
+  MD_SET.forEach(role => { MD_PROG[role] = { pct: 0, txt: 'готовится…' }; });
+  mdPaintProg();
   try {
     const r = await postJSON('/api/models/download', { roles, folder });
     if (typeof MD_EXT !== 'undefined' && MD_EXT) MD_EXTDIR = r.folder || folder;
     $('#mdDl').hidden = false; $('#mdDlL').textContent = 'Начинаем…'; $('#mdDlB').style.width = '0';
-    /* мини-полосы в строках: человек мог остаться у своей строки и не видеть верхнюю карточку */
-    MD_SET = (r.roles || roles || []).slice();
-    MD_SET.forEach(role => { MD_PROG[role] = { pct: 0, txt: 'готовится…' }; });
-    mdPaintProg();
     toast(`Скачиваем ${r.count} файл(ов) в ${r.folder || folder}`);
   } catch (err) {
     if (/Папка не найдена|не похоже/.test(err.message)) MD_EXTDIR = '';
+    MD_SET.forEach(role => { MD_PROG[role] = { pct: 0, txt: 'не началось: ' + err.message }; });
+    mdPaintProg();
+    mdDropProg(40000);
     toast(err.message);
   }
 }
@@ -463,6 +501,9 @@ $('#mdFixExt').onclick = () => mdStart(MD_NEED);
 $('#mdDlStop').onclick = () => postJSON('/api/models/download/cancel');
 export function onMdl(m) {
   const card = $('#mdDl'); card.hidden = false;
+  /* скачивание могли начать не отсюда (экран установки, вторая страница): полоса всё равно
+     должна появиться у нужной строки - роль находится по подписи файла из события */
+  if (!MD_SET.length && m.label && MD_TITLE[m.label]) MD_SET = [MD_TITLE[m.label]];
   const vp = $('#vAccProg'); if (vp) vp.textContent = m.state === 'done' ? 'Готово' : m.state === 'error' ? (m.label || '') : (m.total && m.done != null ? `${Math.round(m.done / m.total * 100)}%` : '');
   if (m.state === 'done') setTimeout(() => vAccCheck(), 500);
   if (m.state === 'done' || m.state === 'error') {
@@ -472,7 +513,7 @@ export function onMdl(m) {
     mdPaintProg();
     /* полосы в строках нужны только на время качания: статус принесёт «есть», и строка сама
        перекрасится в «загружено» */
-    setTimeout(() => { MD_SET.forEach(role => { delete MD_PROG[role]; }); MD_SET = []; mdPaintProg(); }, ok ? 12000 : 40000);
+    mdDropProg(ok ? 12000 : 40000);
     if (ok) { $('#mdDlB').style.width = '100%'; loadStatus(); setTimeout(() => { card.hidden = true; }, 6000); }
     return;
   }

@@ -59,6 +59,9 @@ class CoreMixin:
         self.setup_log = []  # last setup events, replayed to a reopened window
         self.model_names = {}  # role -> name as ComfyUI lists it
         self.missing = []  # catalog entries ComfyUI does not see
+        # что качается прямо сейчас (роли, номер файла, цифры): страница рисует по этому
+        # полосу в строке модели, даже если закачку начали не оттуда
+        self.dl_state = None
         # роли, файл которых ядро правда видит. Нужны отдельно от missing: в missing лежат только
         # нужные режимам роли, поэтому файл «по желанию» всегда выходил «загруженным»
         self.model_found = set()
