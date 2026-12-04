@@ -145,11 +145,19 @@ class StatusMixin:
             applog("статус: ядро отвечает, но список файлов не отдал вовремя")
         missing = {m["role"] for m in self.missing}
         needed = catalog.roles_for(self.modes())
+        # «Есть файл» - это то, что ядро правда видит. Раньше считали по списку нехватки, а в нём
+        # только нужные режимам роли: файл «по желанию» оказывался «загружен», даже его нет на
+        # диске, - и кнопка «Скачать» у такой строки исчезала (так модели 3D показались standing).
+        # Когда ядро не ответило, ничего не утверждаем: прежний расчёт честнее, чем 38 красных
+        # строк вместо ответа.
+        seen_ok = not getattr(self, "models_slow", False) and not getattr(self, "models_error", "")
+        found = getattr(self, "model_found", set()) or set()
+        has_file = (lambda role: role in found) if seen_ok else (lambda role: role not in missing)
         models = [{"role": role, "title": catalog.ROLE_TITLES.get(role, role), "name": getattr(self, "model_names", {}).get(role, ""),
                    "category": catalog.VARIANTS[role][variant]["category"],
                    "folder": catalog.VARIANTS[role][variant]["category"], "marks": catalog.marks_text(role),
                    "file": catalog.VARIANTS[role][variant]["file"], "url": engine.mirrored(catalog.VARIANTS[role][variant]["url"]),
-                   "size": catalog.VARIANTS[role][variant]["size"], "have": role not in missing,
+                   "size": catalog.VARIANTS[role][variant]["size"], "have": has_file(role),
                    "needed": role in needed, "picked": role in (self.config.get("model_pick") or {}),
                    "modes": [m for m, roles in catalog.MODE_ROLES.items() if role in roles],
                    "lic": catalog.license_of(catalog.VARIANTS[role][variant]["url"])[0],

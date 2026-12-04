@@ -59,6 +59,9 @@ class CoreMixin:
         self.setup_log = []  # last setup events, replayed to a reopened window
         self.model_names = {}  # role -> name as ComfyUI lists it
         self.missing = []  # catalog entries ComfyUI does not see
+        # роли, файл которых ядро правда видит. Нужны отдельно от missing: в missing лежат только
+        # нужные режимам роли, поэтому файл «по желанию» всегда выходил «загруженным»
+        self.model_found = set()
         self.skills = ag.Skills(ROOT / "skills", DATA_DIR / "skills", self.config)
         self.llm = ag.LlamaServer(self.llm_root(), DATA_DIR / "llama.log")
         self.agent_installer = None
@@ -279,7 +282,7 @@ class CoreMixin:
                            and all(r in found for r in catalog.MODE_ROLES[m])}
         needed = catalog.roles_for(self.modes())
         missing = [entries[r] for r in needed if r in entries and r not in found]
-        self.model_names, self.missing = names, missing
+        self.model_names, self.missing, self.model_found = names, missing, found
         return names, missing
 
     async def comfy_json(self, method, path, **kw):

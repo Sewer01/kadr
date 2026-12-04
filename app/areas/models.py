@@ -160,7 +160,13 @@ class ModelsMixin:
             raise web.HTTPBadRequest(text="Неизвестная модель")
         if req.query.get("fresh") or not self.model_names or role not in self.model_names:
             await self.resolve_models()
-        have = role in (self.model_names or {}) and role not in {m["role"] for m in self.missing}
+        # «есть» значит, что ядро правда видит файл. model_names заполняется для всех ролей - и для
+        # тех, чьих файлов нет, - а в missing лежат только нужные режимам, поэтому файл «по
+        # желанию» считался загруженным всегда. Когда ядро не ответило, ничего не утверждаем.
+        if getattr(self, "models_slow", False) or getattr(self, "models_error", ""):
+            have = role in (self.model_names or {}) and role not in {m["role"] for m in self.missing}
+        else:
+            have = role in (getattr(self, "model_found", set()) or set())
         entry = catalog.model_entry(role, self.choice()[role])
         return web.json_response({"have": have, "role": role, "name": (self.model_names or {}).get(role, ""),
                                   "size": entry["size"], "slow": bool(getattr(self, "models_slow", False))})

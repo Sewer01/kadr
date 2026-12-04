@@ -66,13 +66,18 @@ class MakerMixin:
         return out
 
     def _maker_models(self, kind):
+        """Файлы режима на диске. Ищем по имени файла во всей папке категории: программа
+        складывает свои модели в подпапку MinimaxH3, человек - куда хочет, а ComfyUI видит
+        файлы рекурсивно. Ссылку берём без подпапки: на Hugging Face эти файлы лежат прямо
+        в папке категории (проверено HEAD-запросами, размеры совпали с каталогом)."""
         root = self._maker_models_root()
         out = []
         for m in kind["models"]:
-            p = (root / m["folder"] / kind["sub"] / m["file"]) if root else None
+            folder = (root / m["folder"]) if root else None
+            hit = next((p for p in folder.rglob(m["file"]) if p.is_file()), None) if folder and folder.is_dir() else None
             out.append({"file": m["file"], "folder": m["folder"], "size": m["size"],
-                        "url": catalog.HF.format(repo=m["repo"], path=m["folder"] + "/" + kind["sub"]) + "/" + m["file"],
-                        "have": bool(p and p.is_file()), "path": str(p) if p else ""})
+                        "url": catalog.HF.format(repo=m["repo"], path=m["folder"]) + "/" + m["file"],
+                        "have": hit is not None, "path": str(hit) if hit else ""})
         return out
 
     async def h_maker_state(self, req):
@@ -115,7 +120,7 @@ class MakerMixin:
         if lost:
             return web.json_response({"error": "Не хватает файлов моделей (" + str(kind_gb(kind))
                                       + " ГБ): " + ", ".join(lost)
-                                      + ". Папка: " + str(self._maker_models_root()) + "\\3D."}, status=409)
+                                      + ". Они скачиваются кнопками в «Настройках» → «Модели»."}, status=409)
         graph = self._maker_graph(kind)
         img = _one(graph, "LoadImage")
         if not img:

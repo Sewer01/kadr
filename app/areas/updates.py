@@ -143,7 +143,9 @@ class UpdateMixin:
         """One node pack to the newest commit of its repository, keeping the old folder."""
         body = await req.json()
         name = str(body.get("name") or "")
-        pack = next((x for x in catalog.NODE_PACKS if x["name"] == name), None)
+        # TD_PACK не в NODE_PACKS: узлы 3D нужны только тому, кто открыл раздел, и их ставят
+        # кнопкой, как пакеты голоса. Путём тот же - архив закреплённого коммита, git не нужен.
+        pack = next((x for x in list(catalog.NODE_PACKS) + [catalog.TD_PACK] if x["name"] == name), None)
         root = self.comfy_root()
         if not pack or not root:
             return web.json_response({"error": "Неизвестная нода или нет папки ComfyUI"}, status=400)

@@ -78,12 +78,16 @@ TD_GRAPH = "graphs3d/trellis.json"
 # пакета 3D-Generation). Всего 7.97 ГБ - раздел «Настройки» качает их по кнопке, а не молча.
 TD_MODELS = (
     {"role": "td_unet", "folder": "diffusion_models", "file": "trellis_2_int8_convrot.safetensors",
+     "title": "3D — основная модель Trellis 2 (форма предмета)",
      "size": 5_253_048_192, "repo": "Comfy-Org/TRELLIS.2", "page": "https://huggingface.co/Comfy-Org/TRELLIS.2"},
     {"role": "td_clip", "folder": "clip_vision", "file": "dino_v3_L_naf_fp32.safetensors",
+     "title": "3D — зрение модели (DINOv3, читает картинку)",
      "size": 1_215_214_176, "repo": "Comfy-Org/Pixal3D", "page": "https://huggingface.co/Comfy-Org/Pixal3D"},
     {"role": "td_vae", "folder": "vae", "file": "trellis_2_shape_vae_bf16.safetensors",
+     "title": "3D — сжатие формы (VAE)",
      "size": 1_095_844_024, "repo": "Comfy-Org/Pixal3D", "page": "https://huggingface.co/Comfy-Org/Pixal3D"},
     {"role": "td_bg", "folder": "background_removal", "file": "birefnet.safetensors",
+     "title": "3D — вырезание фона перед расчётом (BiRefNet)",
      "size": 444_473_596, "repo": "Comfy-Org/BiRefNet", "page": "https://huggingface.co/Comfy-Org/BiRefNet"},
 )
 TD_GB = round(sum(m["size"] for m in TD_MODELS) / 1e9, 1)
@@ -639,6 +643,20 @@ DEFAULT_CHOICE = {"h3img_unet": "w4a8", "h3img_vae": "fp16", "fast_unet": "int8"
                   "qwen_unet": "int8", "qwen_clip": "int8", "qwen_vae": "bf16",
                   "flux_unet": "fp8", "flux_clip": "bf16", "flux_vae": "bf16",
                   "seedvr_unet": "int8", "seedvr_vae": "fp16", "relayvsr_unet": "x2", "relayvsr_vae": "x2"}
+
+# Файлы 3D регистрируются теми же ролями, что и все остальные модели, - только тогда они
+# появляются в «Настройках» → «Модели» такими же строками с настоящей кнопкой «Скачать»: тот же
+# Installer, та же полоса прогресса, докачка с того же места. Режимами они не числятся (в
+# MODE_ROLES их нет), поэтому ни одна установка их не качает, ни одна оценка «добавить режим» их
+# не считает и ни один раздел из-за них не ругается на нехватку: в списке они помечены
+# «по желанию», как LoRA, которые ставят по желанию.
+for _t3d in TD_MODELS:
+    VARIANTS[_t3d["role"]] = {"full": _m(_t3d["repo"], _t3d["folder"] + "/" + _t3d["file"],
+                                         round(_t3d["size"] / 1e9, 2), _t3d["folder"])}
+    VARIANTS[_t3d["role"]]["full"]["size"] = _t3d["size"]   # точный размер, а не округлённые гигабайты
+    ROLE_TITLES[_t3d["role"]] = _t3d["title"]
+    DEFAULT_CHOICE[_t3d["role"]] = "full"
+MODE_OPTIONAL["td"] = [m["role"] for m in TD_MODELS]
 
 
 PROFILES = {

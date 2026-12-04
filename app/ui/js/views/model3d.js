@@ -1,14 +1,16 @@
-/* Разделы «3D» и «2D анимация» в левом меню после «Озвучки».
+/* Разделы «3D» и «2D анимация» на верхней панели после «Озвучки».
 
    3D: картинка -> Trellis 2 -> файл модели. Программа не считает сетку сама: она подставляет
    картинку в готовый граф (app/graphs3d/trellis.json) и запускает его, а готовый файл приносит
    jobs.finish_job и пишет путь в строке ниже.
 
-   «2D анимация»: тот же порядок, но запуск выключен на сервере - граф просит узлы, которых у нас
-   ещё нет. Раздел честно показывает список нехватки, а не делает вид, что работает. */
+   Здесь только честная готовность: каких узлов и файлов не хватает и где их взять. САМИ файлы
+   качаются НЕ отсюда - они стоят строками в «Настройках» → «Модели», рядом с остальными
+   моделями, с той же полосой прогресса и докачкой; отсюда до них одна кнопка. */
 
 import { $, esc, toast } from '../core/util.js';
 import { postJSON } from '../core/net.js';
+import { goTo } from '../core/tabs.js';
 import { promptHandlers } from '../ui/scenario.js';
 import { qAdd } from './queue.js';
 
@@ -19,23 +21,46 @@ const PAGE = {
           how: 'Картинка -> короткий цикл на несколько кадров (значок Telegram, живая картинка). Режим в работе: сервер пока показывает только готовность.' }
 };
 
-const state = {};   // kind -> {last answer of /api/maker/state}
+const state = {};   // kind -> {последний ответ /api/maker/state}
+const gb = n => (n / 1e9).toFixed(2).replace('.', ',') + ' ГБ';
 
+/* Одна строка готовности. Текст экранируем всегда: раньше сюда же попадали теги ссылки, и
+   человек видел разметку вместо кнопки. */
 const row = (ok, text) => `<div class="hint" style="margin:2px 0">${ok === true ? 'есть' : ok === false ? 'нет' : 'не известно'} · ${esc(text)}</div>`;
 
 function paintState(kind, s) {
-  const box = $('#' + PAGE[kind].view + '-need');
+  const p = PAGE[kind], box = $('#' + p.view + '-need');
   if (!box) return;
   if (!s || s.error) { box.innerHTML = `<div class="hint">${esc((s && s.error) || 'сервер не ответил')}</div>`; return; }
-  const packs = (s.packs || []).map(p => `<a href="${esc(p.url)}" target="_blank" rel="noreferrer">${esc(p.name)}</a>`).join(', ');
+  const packs = (s.packs || []).map(x => `<a href="${esc(x.url)}" target="_blank" rel="noreferrer">${esc(x.name)}</a>`).join(', ');
+  const missModels = (s.models || []).filter(m => !m.have), missNodes = (s.nodes || []).filter(n => !n.have);
   box.innerHTML = (s.note ? `<div class="hint" style="margin-bottom:6px">${esc(s.note)}</div>` : '')
     + (packs ? `<div class="hint">нужен пакет узлов: ${packs}</div>` : '')
     + (s.nodes || []).map(n => row(n.have, `узел ${n.cls}`)).join('')
-    + (s.models || []).map(m => row(m.have, `${m.file} · ${(m.size / 1e9).toFixed(2)} ГБ${m.have ? '' : ' → <a href="' + esc(m.url) + '" target="_blank" rel="noreferrer">скачать</a>'}`)).join('')
+    + (s.models || []).map(m => row(m.have, `${m.file} · ${gb(m.size)} · папка ${m.folder}`)).join('')
     + `<div class="hint" style="margin-top:6px">${s.nodes_ready && s.models_ready
         ? 'Всё на месте - можно делать модель.'
-        : 'Не хватает: ' + (s.nodes_ready ? '' : 'узлов ') + (s.models_ready ? '' : `моделей на ${s.gb} ГБ`)
-        + (s.unknown ? ' (ComfyUI не ответил, проверьте, что он запущен)' : '')}</div>`;
+        : 'Не хватает:' + (missNodes.length ? ' узлов (' + missNodes.length + ')' : '')
+          + (missModels.length ? (missNodes.length ? ' и' : '') + ' файлов моделей на ' + s.gb + ' ГБ' : '')
+          + (s.unknown ? ' · ComfyUI не ответил, проверьте, что он запущен' : '')}</div>`
+    + `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">`
+    + (missModels.length ? `<button class="btn mini pri" id="${p.view}-tomod" type="button"
+        title="Файлы лежат в общем списке моделей: там же, где у остальных моделей, с полосой прогресса и докачкой">Скачать модели в «Настройках»</button>` : '')
+    + (missNodes.length && (s.packs || []).length ? `<button class="btn mini" id="${p.view}-pack" type="button"
+        title="Скачать архив закреплённой версии пакета узлов и положить его в custom_nodes; ComfyUI перезапустится">Установить узлы</button>` : '')
+    + `</div>`;
+  const tomod = $('#' + p.view + '-tomod');
+  if (tomod) tomod.onclick = () => goTo('models');
+  const pack = $('#' + p.view + '-pack');
+  if (pack) pack.onclick = async () => {
+    pack.disabled = true;
+    toast('Ставим узлы 3D: ComfyUI на минуту закроется и поднимется сам');
+    try {
+      const r = await postJSON('/api/updates/pack', { name: (s.packs[0] || {}).name });
+      toast(r.already ? 'Эти узлы уже стоят' : 'Узлы поставлены · ' + ((r.commit || '').slice(0, 8)));
+    } catch (e) { toast('Не вышло: ' + e.message); }
+    state[kind] = null; pack.disabled = false; refresh(kind);
+  };
 }
 
 async function refresh(kind) {
@@ -67,7 +92,6 @@ function wire(kind) {
         { method: 'POST', body });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.error) { out.textContent = j.error || ('сервер ответил ' + r.status); go.disabled = false; return; }
-      if (j.low_memory) { out.textContent = j.error; go.disabled = false; return; }
       qAdd(j.prompt_id, 'td', '3D-модель из картинки');
       out.textContent = 'Считается: ' + (j.eta ? 'обычно около ' + Math.max(1, Math.round(j.eta / 60)) + ' мин' : 'первый раз дольше всего')
         + '. Файл модели появится здесь, когда ComfyUI закончит.';
