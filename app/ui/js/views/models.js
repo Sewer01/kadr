@@ -11,6 +11,23 @@ import { loadStatus, startEngine } from './system.js';
 /* status after setup */
 export let MD_ENGINE = '', MD_EXTDIR = '';   // MD_NEED (что докачать) лежит в core/state.js: его читает «Система»
 export let MD_EXT = false;
+
+/* Прогресс скачивания по ролям. Верхняя полоса (карточка «Скачивание в вашу папку моделей»)
+   уезжает за край, когда человек стоит у строки внизу списка: он жмёт «Скачать», предупреждение
+   показывается и исчезает, и непонятно, идёт ли работа вообще. Поэтому мини-полоса живёт в
+   самой строке модели и обновляется каждым событием скачивания. */
+const MD_PROG = {};      // роль -> {pct, txt}
+let MD_SET = [];         // роли, которые качает последняя нажатая кнопка
+
+function mdPaintProg() {
+  Object.keys(MD_PROG).forEach(role => {
+    const el = document.querySelector('[data-prog="' + role + '"]');
+    if (!el) return;
+    const p = MD_PROG[role];
+    el.querySelector('i').style.width = Math.max(0, Math.min(100, p.pct)) + '%';
+    el.querySelector('span.pr-txt').textContent = p.txt;
+  });
+}
 export function renderModels(s) {
   if (s.models_error) {
     $('#mlist').innerHTML = `<div class="note warn"><span>Список моделей не собрался: ${esc(s.models_error)}. ComfyUI отвечает, но не отдаёт файлы — попробуйте «Обновить список» или перезапустите его кнопкой «Движок» слева внизу.</span></div>`;
@@ -35,24 +52,42 @@ export function renderModels(s) {
      по режимам - файл показан один раз под тем режимом, который раньше всех в нём участвует,
      а остальные режимы перечислены в самой строке */
   const MNAME = { video: 'Видео', lipsync: 'Клип', refs: 'Видеостудия', actor: 'Актёр', swap: 'Замена', action: 'Экшн-видео', actionsc: 'Экшн фильм', h3img: 'Изображения MiniMax H3 Image', long: 'Киностудия', krea: 'Изображение по тексту', kreareal: 'Изображение по тексту: реализм', qwen: 'Изменение изображения', flux: 'Изменение изображения: FLUX.2 (в коммерцию)', upscale: 'Апскейлинг видео и изображений', relayvsr: 'Апскейлинг видео · быстро (RelayVSR)' };
+  /* строка модели знает только свою роль, поэтому полоса рисуется, если для этой роли есть
+     прогресс: 0% с надписью «готовится» появляется сразу после нажатия, дальше её двигает
+     каждое событие скачивания */
+  const miniBar = m => {
+    const p = MD_PROG[m.role];
+    if (!p) return '';
+    return `<div class="hint" data-prog="${m.role}" style="grid-column:1/-1;display:flex;align-items:center;gap:8px;margin-top:4px">
+      <span style="flex:1;min-width:120px;height:6px;border-radius:5px;background:var(--bg-2);overflow:hidden"><i style="display:block;height:100%;width:${Math.max(0, Math.min(100, p.pct))}%;background:var(--grad);transition:width .4s"></i></span>
+      <span class="pr-txt" style="white-space:nowrap">${esc(p.txt)}</span></div>`;
+  };
   const mRow = m => {
     const optional = !m.modes.length;
     const st = m.have ? '<span class="st ok">, загружено</span>' : optional ? '<span class="st opt" title="Без этого файла разделы работают; он добавляет возможность. Нажмите «Скачать», чтобы взять его.">по желанию</span>' : '<span class="st miss" title="Этот файл нужен выбранным разделам. Нажмите «Докачать недостающие» или «Скачать».">нет файла</span>';
     const modes = m.modes.map(x => MNAME[x] || x).join(', ') || 'дополнительно';
 
-    return `<div class="m"><b>${esc((m.name || m.file || '').split('\\').pop())}<small>${esc(m.title)} · ${modes}<br>Нужен файл: <span class="mf" title="Нажмите, чтобы скопировать имя">${esc(m.file || '')}</span> · положить в папку ${esc(m.folder || '')} вашего ComfyUI (подойдёт и любая подпапка в ней)${m.marks ? ` · в названии: ${esc(m.marks)}` : ''}</small></b><span class="hint sz">${GB(m.size)}</span>${st}<div class="m-btns" style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap">${!m.have ? `<button class="btn mini pri" type="button" data-dlnow="${m.role}" title="Скачать этот файл прямо в папку моделей вашего ComfyUI">Скачать (${GB(m.size)})</button>` : ''}<button class="btn mini" type="button" data-dlmodel="${m.role}" title="Открыть страницу скачивания этого файла в браузере">Страница в интернете…</button><button class="btn mini" type="button" data-copyurl="${esc(m.url || '')}" title="Скопировать прямую ссылку, чтобы скачать менеджером загрузок или через другой компьютер">Копировать ссылку</button><button class="btn mini" type="button" data-copyname="${esc(m.file || '')}" title="Скопировать имя файла, чтобы найти его на компьютере или на сайте">Копировать имя</button><button class="btn mini" type="button" data-pickmodel="${m.role}" title="${m.have ? 'Заменить на другой файл (например, другую точность модели)' : 'Если файл у вас называется иначе — выберите его вручную'}">${m.have ? (m.picked ? 'Другой файл ' : 'Заменить…') : 'Указать файл…'}</button>${m.variants && m.variants.length > 1 ? `<button class="btn mini" type="button" data-variant="${m.role}" title="Поставить другую версию этой же модели, например полегче или новее">Другая версия…</button>` : ''}${m.lic ? `<span class="licb ${m.lic}" title="${esc(m.lic_note || '')}">${({ nc: 'нельзя в коммерцию', unknown: 'лицензия не указана', mixed: 'ролик можно, модель — нет', h3: 'MiniMax H3: условия' })[m.lic] || 'лицензия'}</span>` : ''}</div></div>`;
+    return `<div class="m"><b>${esc((m.name || m.file || '').split('\\').pop())}<small>${esc(m.title)} · ${modes}<br>Нужен файл: <span class="mf" title="Нажмите, чтобы скопировать имя">${esc(m.file || '')}</span> · положить в папку ${esc(m.folder || '')} вашего ComfyUI (подойдёт и любая подпапка в ней)${m.marks ? ` · в названии: ${esc(m.marks)}` : ''}</small></b><span class="hint sz">${GB(m.size)}</span>${st}<div class="m-btns" style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap">${!m.have ? `<button class="btn mini pri" type="button" data-dlnow="${m.role}" title="Скачать этот файл прямо в папку моделей вашего ComfyUI">Скачать (${GB(m.size)})</button>` : ''}<button class="btn mini" type="button" data-dlmodel="${m.role}" title="Открыть страницу скачивания этого файла в браузере">Страница в интернете…</button><button class="btn mini" type="button" data-copyurl="${esc(m.url || '')}" title="Скопировать прямую ссылку, чтобы скачать менеджером загрузок или через другой компьютер">Копировать ссылку</button><button class="btn mini" type="button" data-copyname="${esc(m.file || '')}" title="Скопировать имя файла, чтобы найти его на компьютере или на сайте">Копировать имя</button><button class="btn mini" type="button" data-pickmodel="${m.role}" title="${m.have ? 'Заменить на другой файл (например, другую точность модели)' : 'Если файл у вас называется иначе — выберите его вручную'}">${m.have ? (m.picked ? 'Другой файл ' : 'Заменить…') : 'Указать файл…'}</button>${m.variants && m.variants.length > 1 ? `<button class="btn mini" type="button" data-variant="${m.role}" title="Поставить другую версию этой же модели, например полегче или новее">Другая версия…</button>` : ''}${m.lic ? `<span class="licb ${m.lic}" title="${esc(m.lic_note || '')}">${({ nc: 'нельзя в коммерцию', unknown: 'лицензия не указана', mixed: 'ролик можно, модель — нет', h3: 'MiniMax H3: условия' })[m.lic] || 'лицензия'}</span>` : ''}</div>${miniBar(m)}</div>`;
   };
-  const ownerOf = m => !m.modes.length ? '' : m.modes.slice().sort((a, b) => {
+  /* комплект для «3D» и живых значков - своя группа: в «Дополнительных файлах» четыре файла
+     одного режима терялись между LoRA разных студий, и человек не понимал, что качать.
+     Роли говорит сервер: интерфейс не угадывает их по имени */
+  const GAME = s.game_roles || [];
+  const ownerOf = m => GAME.includes(m.role) ? 'game' : (!m.modes.length ? '' : m.modes.slice().sort((a, b) => {
     const ia = MODE_ORDER.indexOf(a), ib = MODE_ORDER.indexOf(b);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-  })[0];
+  })[0]);
   const MG = {};
   s.models.forEach(m => { const g = ownerOf(m) || '_extra'; (MG[g] = MG[g] || []).push(m); });
-  $('#mlist').innerHTML = [...MODE_ORDER.filter(k => MG[k]), ...MG._extra ? ['_extra'] : []].map(k => {
+  $('#mlist').innerHTML = [...MODE_ORDER.filter(k => MG[k]), ...(MG.game ? ['game'] : []), ...(MG._extra ? ['_extra'] : [])].map(k => {
     const list = MG[k], got = list.filter(m => m.have).length;
     const bad = list.filter(m => !m.have && k !== '_extra').length;
-    return `<div class="mg"><b>${k === '_extra' ? 'Дополнительные файлы' : esc(MNAME[k] || k)}</b>`
-      + `<small>${got} из ${list.length} · ${k === '_extra' ? 'ставятся по желанию' : bad ? bad + ' не хватает' : 'всё на месте'}</small></div>`
+    const title = k === '_extra' ? 'Дополнительные файлы' : k === 'game' ? 'Модели и анимация для игр' : esc(MNAME[k] || k);
+    const about = k === '_extra' ? 'ставятся по желанию'
+      : k === 'game' ? (bad ? 'без них раздел «3D» не считает: не хватает ' + bad + ' из ' + list.length : 'всё на месте - можно делать модель')
+      : (bad ? bad + ' не хватает' : 'всё на месте');
+    return `<div class="mg"><b>${title}</b>`
+      + `<small>${got} из ${list.length} · ${about}</small></div>`
       + list.map(mRow).join('');
   }).join('');
   $('#mdFix').hidden = s.engine !== 'managed' || s.models.every(m => m.have || !m.modes.length);
@@ -397,6 +432,10 @@ export async function mdStart(roles) {
     const r = await postJSON('/api/models/download', { roles, folder });
     if (typeof MD_EXT !== 'undefined' && MD_EXT) MD_EXTDIR = r.folder || folder;
     $('#mdDl').hidden = false; $('#mdDlL').textContent = 'Начинаем…'; $('#mdDlB').style.width = '0';
+    /* мини-полосы в строках: человек мог остаться у своей строки и не видеть верхнюю карточку */
+    MD_SET = (r.roles || roles || []).slice();
+    MD_SET.forEach(role => { MD_PROG[role] = { pct: 0, txt: 'готовится…' }; });
+    mdPaintProg();
     toast(`Скачиваем ${r.count} файл(ов) в ${r.folder || folder}`);
   } catch (err) {
     if (/Папка не найдена|не похоже/.test(err.message)) MD_EXTDIR = '';
@@ -411,13 +450,28 @@ export function onMdl(m) {
   if (m.state === 'done') setTimeout(() => vAccCheck(), 500);
   if (m.state === 'done' || m.state === 'error') {
     $('#mdDlL').textContent = m.label || ''; $('#mdDlN').textContent = '';
-    if (m.state === 'done') { $('#mdDlB').style.width = '100%'; loadStatus(); setTimeout(() => { card.hidden = true; }, 6000); }
+    const ok = m.state === 'done';
+    MD_SET.forEach(role => { MD_PROG[role] = { pct: ok ? 100 : 0, txt: ok ? 'файл на месте' : 'скачивание остановлено, продолжится повторной кнопкой' }; });
+    mdPaintProg();
+    /* полосы в строках нужны только на время качания: статус принесёт «есть», и строка сама
+       перекрасится в «загружено» */
+    setTimeout(() => { MD_SET.forEach(role => { delete MD_PROG[role]; }); MD_SET = []; mdPaintProg(); }, ok ? 12000 : 40000);
+    if (ok) { $('#mdDlB').style.width = '100%'; loadStatus(); setTimeout(() => { card.hidden = true; }, 6000); }
     return;
   }
   if (m.label) $('#mdDlL').textContent = m.label + (m.count > 1 ? ` · файл ${m.index} из ${m.count}` : '');
   if (m.total && m.done != null) {
     $('#mdDlB').style.width = Math.min(100, m.done / m.total * 100) + '%';
     $('#mdDlN').textContent = `${GB(m.done)} из ${GB(m.total)}`;
+    /* те же цифры - в строке модели. Числа события считают всю пачку файлов (server отдаёт
+       общий прогресс), поэтому при нескольких файлах в строке честно написано, какой сейчас */
+    const pct = Math.min(100, m.done / m.total * 100), i = Math.max(0, (m.index || 1) - 1);
+    MD_SET.forEach((role, n) => {
+      MD_PROG[role] = n < i ? { pct: 100, txt: 'файл на месте' }
+        : n > i ? { pct: 0, txt: 'ждёт своей очереди' }
+        : { pct, txt: `${GB(m.done)} из ${GB(m.total)}${m.count > 1 ? ` · файл ${m.index} из ${m.count}` : ''}` };
+    });
+    mdPaintProg();
   }
 }
 $('#mdOwnGo').onclick = () => confirmBox('Перейти к настройке своего ComfyUI?',

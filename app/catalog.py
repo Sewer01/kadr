@@ -91,6 +91,9 @@ TD_MODELS = (
      "size": 444_473_596, "repo": "Comfy-Org/BiRefNet", "page": "https://huggingface.co/Comfy-Org/BiRefNet"},
 )
 TD_GB = round(sum(m["size"] for m in TD_MODELS) / 1e9, 1)
+# интерфейс не должен угадывать по префиксу роли, какие файлы относятся к играм и анимации:
+# список идёт в статус, и «Настройки» рисуют из него отдельную группу
+GAME_ROLES = tuple(m["role"] for m in TD_MODELS)
 # ссылка на файл: HF.format(repo=..., path=папка + "/3D") + "/" + имя (та же подпапка 3D, что у
 # графа); HF определён ниже, поэтому сборкой ссылки занимается вызывающий код
 

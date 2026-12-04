@@ -207,6 +207,9 @@ class StatusMixin:
                       "ext_models": self.config.get("ext_models_dir"),
                       "assistant": str(self.llm.root), "data": str(DATA_DIR)},
             "models": models,
+            # какие файлы относятся к играм и анимации: отдельная группа в списке, чтобы
+            # комплект 3D не терялся среди «дополнительных файлов»
+            "game_roles": list(catalog.GAME_ROLES),
             "models_error": getattr(self, "models_error", None),
             "models_slow": bool(getattr(self, "models_slow", False)),
             "comfy": self.comfy,
