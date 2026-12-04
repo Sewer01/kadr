@@ -184,6 +184,8 @@ def build_app(comfy_override=None):
     web.post("/api/maker/make", state.h_maker_make),
     web.post("/api/maker/nodes", state.h_maker_nodes),
     web.post("/api/maker/open", state.h_maker_open),
+    web.get("/api/maker/files", state.h_maker_files),   # что уже лежит в папке раздела
+    web.get("/api/maker/file", state.h_maker_file),     # один файл: окно просмотра сетки и значка
     web.post("/api/window_mode", state.h_window_mode),
     web.get("/api/window-gpu", state.h_window_gpu_get),
     web.post("/api/window-gpu", state.h_window_gpu_set),

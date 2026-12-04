@@ -104,6 +104,7 @@ async function refresh(kind) {
   state[kind] = s;
   lastCheck = Date.now();
   paintState(kind, s);
+  paintFields(kind, s);
   const go = $('#' + PAGE[kind].view + '-go');
   /* одной готовности файлов мало: без картинки считать нечего ни в 3D, ни в значках */
   if (go) go.disabled = !s.can_make || !TDF[kind];
@@ -114,6 +115,8 @@ function wire(kind) {
   const file = $('#' + p.view + '-file'), fmt = $('#' + p.view + '-fmt'), go = $('#' + p.view + '-go'),
         out = $('#' + p.view + '-out'), again = $('#' + p.view + '-need-refresh');
   if (again) again.onclick = () => { state[kind] = null; refresh(kind); };
+  const galref = $('#' + p.view + '-gal-ref');
+  if (galref) galref.onclick = () => loadGallery(kind);
   /* окно картинки = предпросмотр: по выбранному файлу показываем миниатюру (раньше выбора
      из окна не было видно вообще ничего), сюда же картинку можно бросить мышью; сам выбор
      лежит кнопкой под окном */
@@ -155,7 +158,9 @@ function wire(kind) {
     const body = new FormData();
     body.append('file', f, f.name || 'kadr-3d.png');
     try {
-      const r = await fetch(`/api/maker/make?kind=${kind}&format=${encodeURIComponent((fmt && fmt.value) || 'glb')}&name=${encodeURIComponent((f.name || 'model').replace(/\.[^.]+$/, ''))}`,
+      const r = await fetch(`/api/maker/make?kind=${kind}&format=${encodeURIComponent((fmt && fmt.value) || 'glb')}`
+        + `&name=${encodeURIComponent((f.name || 'model').replace(/\.[^.]+$/, ''))}`
+        + `&s=${encodeURIComponent(JSON.stringify(collect(kind)))}`,
         { method: 'POST', body });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.error) { out.textContent = j.error || ('сервер ответил ' + r.status); go.disabled = false; return; }
@@ -178,13 +183,14 @@ function wire(kind) {
           };
           if (kind === 'td') {
             out.textContent = 'Модель готова: ' + (files.join(', ') || 'файл в папке данных, в подпапке 3d')
-              + '. Окна просмотра сетки в программе ещё нет - открывайте файл в Blender.';
+              + '. Ниже она же - крутится мышью.';
             show('Открыть папку, куда программа кладёт готовые модели');
           } else {
             out.textContent = 'Значок готов' + (files.length ? ': ' + files.join(', ') : '')
-              + ' - он в Библиотеке, а прозрачный webm для Telegram лежит в папке значков.';
+              + '. Ниже он играет сам; прозрачный webm для Telegram лежит в папке значков.';
             show('Открыть папку со значками: прозрачный webm, который можно загрузить в Telegram');
           }
+          loadGallery(kind);          // свежий результат должен появиться в окне сразу
           go.disabled = false;
         } else if (m.type === 'error') { out.textContent = 'Не вышло: ' + (m.message || 'ComfyUI остановился'); go.disabled = false; }
       });
@@ -211,6 +217,163 @@ const tdDropBox = kind => `<div class="hint" style="margin-top:8px">Картин
       <span class="hint" id="${kind}-name"></span>
     </div>`;
 
+/* Настройки раздела приходят с сервера (areas/model3d.py FIELDS): подпись, узел графа и
+   текущее значение - из одного места. Страница их только рисует и собирает обратно, поэтому
+   новое поле появляется сразу в обоих режимах, а не «в UI одно, в графе другое» (так и было,
+   пока интерфейс показывал 3 секунды, а граф считал 5). */
+const fieldHtml = f => {
+  const id = 'mk-' + f.k, hint = f.hint ? ` <span class="hint">${esc(f.hint)}</span>` : '';
+  const v = f.value;
+  if (f.t === 'bool' || f.t === 'rand') {
+    return `<label style="display:block;margin:4px 0"><input type="checkbox" id="${id}" data-k="${f.k}" data-t="${f.t}"
+      ${v ? 'checked' : ''}> ${esc(f.label)}</label>${f.hint ? `<div class="hint" style="margin:0 0 4px 22px">${esc(f.hint)}</div>` : ''}`;
+  }
+  if (f.t === 'sel') {
+    const o = (f.opts || []).map(x => `<option value="${esc(String(x.v))}"${String(x.v) === String(v) ? ' selected' : ''}>${esc(x.label)}</option>`).join('');
+    return `<label style="display:block;margin:6px 0">${esc(f.label)}:<select id="${id}" data-k="${f.k}" data-t="sel"
+      style="margin-left:6px">${o}</select></label>${hint ? `<div class="hint" style="margin:0 0 0 2px">${hint}</div>` : ''}`;
+  }
+  if (f.t === 'preset') {
+    const o = (f.opts || []).map(x => `<option value="${esc(x.v)}"${x.v === v ? ' selected' : ''}>${esc(x.label)}</option>`).join('');
+    return `<label style="display:block;margin:6px 0">${esc(f.label)}:<select id="${id}" data-k="${f.k}" data-t="preset"
+      style="margin-left:6px">${o}</select></label>${hint}`;
+  }
+  if (f.t === 'subject') {
+    return `<label style="display:block;margin:6px 0">${esc(f.label)}:
+      <textarea id="${id}" data-k="${f.k}" data-t="subject" rows="4" style="width:100%;margin-top:4px"
+        placeholder="например: рыжая лисица сидит, поворачивает голову и возвращается в исходную позу">${esc(v || '')}</textarea></label>
+      <div class="hint">${esc(f.hint || '')}</div>`;
+  }
+  if (f.t === 'text') {
+    return `<label style="display:block;margin:6px 0">${esc(f.label)}:
+      <input id="${id}" data-k="${f.k}" data-t="text" value="${esc(v || '')}" style="margin-left:6px;max-width:220px"></label>
+      ${f.hint ? `<div class="hint">${esc(f.hint)}</div>` : ''}`;
+  }
+  return `<label style="display:block;margin:6px 0">${esc(f.label)}:
+    <input type="number" id="${id}" data-k="${f.k}" data-t="int" value="${v === null || v === undefined ? '' : v}"
+      min="${f.min === null ? '' : f.min}" max="${f.max === null ? '' : f.max}" step="${f.step || 1}"
+      style="margin-left:6px;max-width:140px"></label>${hint}`;
+};
+
+const paintFields = (kind, s) => {
+  const box = $('#' + PAGE[kind].view + '-fields');
+  if (!box) return;
+  const fs = (s && s.fields) || [];
+  if (!fs.length) { box.innerHTML = 'Настроек для этого раздела программа не знает.'; return; }
+  box.innerHTML = fs.map(fieldHtml).join('');
+  // «новый вариант каждый раз» делает номер варианта бессмысленным - гасим его сразу
+  const rand = box.querySelector('[data-t="rand"]'), seed = box.querySelector('[data-k="seed"]');
+  if (rand && seed) {
+    const sync = () => { seed.disabled = rand.checked; };
+    rand.onchange = sync; sync();
+  }
+};
+
+/* что человек выбрал - одним объектом, сервер сам решит, в какой узел что положить */
+const collect = kind => {
+  const box = $('#' + PAGE[kind].view + '-fields'), out = {};
+  if (!box) return out;
+  box.querySelectorAll('[data-k]').forEach(el => {
+    const k = el.dataset.k, t = el.dataset.t;
+    if (t === 'bool' || t === 'rand') out[k] = el.checked;
+    else if (el.value !== '') out[k] = el.value;
+  });
+  return out;
+};
+
+/* ---- окно просмотра результата: сетка внутри программы, значок - сразу анимацией ---- */
+let threeWanted = null;
+const loadThree = () => new Promise((ok, no) => {
+  if (window.H3Three) return ok(window.H3Three);
+  if (!threeWanted) threeWanted = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = '/ui/vendor/three-viewer.js';
+    s.onload = res;
+    s.onerror = () => rej(new Error('библиотека просмотра не загрузилась'));
+    document.head.appendChild(s);
+  });
+  threeWanted.then(() => ok(window.H3Three), no);
+});
+
+async function showMesh(canvas, url) {
+  let H;
+  try { H = await loadThree(); } catch (e) { toast('Просмотр сети недоступен: ' + e.message); return; }
+  const {THREE, GLTFLoader, OrbitControls} = H;
+  let st = canvas.__v;
+  if (!st) {
+    st = canvas.__v = {scene: new THREE.Scene(), renderer: new THREE.WebGLRenderer({canvas, antialias: true}),
+                       cam: new THREE.PerspectiveCamera(35, 1, 0.01, 100)};
+    st.renderer.setClearColor(0x0e0e14, 1);
+    st.cam.position.set(1.7, 1.3, 1.7);
+    st.ctrl = new OrbitControls(st.cam, canvas);
+    st.ctrl.enableDamping = true;
+    st.scene.add(new THREE.HemisphereLight(0xffffff, 0x394050, 2.0));
+    const dl = new THREE.DirectionalLight(0xffffff, 1.6);
+    dl.position.set(3, 4, 2);
+    st.scene.add(dl);
+    st.loader = new GLTFLoader();
+    const tick = () => {
+      requestAnimationFrame(tick);
+      if (!canvas.offsetParent) return;                     // страница закрыта - не крутим сцену
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      if (w && h && (st.w !== w || st.h !== h)) {
+        st.w = w; st.h = h;
+        st.renderer.setSize(w, h, false);
+        st.cam.aspect = w / h;
+        st.cam.updateProjectionMatrix();
+      }
+      st.ctrl.update();
+      st.renderer.render(st.scene, st.cam);
+    };
+    tick();
+  }
+  if (st.mesh) {
+    st.scene.remove(st.mesh);
+    st.mesh.traverse(o => o.geometry && o.geometry.dispose());
+    st.mesh = null;
+  }
+  st.loader.load(url, g => {
+    st.mesh = g.scene;
+    const b = new THREE.Box3().setFromObject(st.mesh), sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+    const k = 1.7 / Math.max(sz.x, sz.y, sz.z, 1e-6);
+    st.mesh.scale.setScalar(k);
+    st.mesh.position.set(-c.x * k, -c.y * k, -c.z * k);
+    st.scene.add(st.mesh);
+    st.ctrl.target.set(0, 0, 0);
+    st.cam.position.set(1.7, 1.3, 1.7);
+    st.ctrl.update();
+  }, undefined, e => toast('Файл не читается как модель: ' + ((e && e.message) || e)));
+}
+
+/* список готового: сервер знает папку раздела, страница не лезет в диск */
+async function loadGallery(kind, pick) {
+  const v = PAGE[kind].view, sel = $('#' + v + '-gal-sel'), cv = $('#' + v + '-canvas'), pic = $('#' + v + '-pic');
+  if (!sel) return;
+  let j;
+  try { j = await (await fetch('/api/maker/files?kind=' + kind)).json(); } catch (e) { return; }
+  const files = j.files || [];
+  if (!files.length) { sel.style.display = 'none'; cv.style.display = 'none'; pic.style.display = 'none'; return; }
+  sel.innerHTML = files.map(f => `<option value="${esc(f.name)}">${esc(f.name)} · ${(f.size / 1e6).toFixed(1)} МБ</option>`).join('');
+  sel.style.display = '';
+  const show = name => {
+    const url = '/api/maker/file?kind=' + kind + '&name=' + encodeURIComponent(name);
+    pic.innerHTML = '';
+    if (kind === 'td') {
+      cv.style.display = '';
+      pic.style.display = 'none';
+      showMesh(cv, url);
+    } else {
+      cv.style.display = 'none';
+      pic.style.display = '';
+      pic.innerHTML = /\.(webm|mp4)$/i.test(name)
+        ? `<video src="${esc(url)}" controls autoplay loop muted style="max-width:100%;max-height:340px;border-radius:12px"></video>`
+        : `<img src="${esc(url)}" alt="" style="max-width:100%;max-height:340px;border-radius:12px">`;
+    }
+  };
+  sel.onchange = () => show(sel.value);
+  show(pick && files.some(f => f.name === pick) ? pick : files[0].name);
+}
+
 const card = kind => {
   const p = PAGE[kind], v = '#' + p.view;
   return `<div class="card"><div class="card-h"><h3>${p.title}</h3>
@@ -220,15 +383,23 @@ const card = kind => {
     ${tdDropBox(p.view)}
     ${kind === 'td' ? `<label style="display:block;margin:8px 0">Формат файла:
       <select id="${p.view}-fmt"><option value="glb">glb (обычный)</option><option value="obj">obj</option><option value="fbx">fbx</option></select></label>` : ''}
+    <div class="hint" style="margin-top:10px">Размер и что сохранять</div>
+    <div id="${p.view}-fields" class="hint" style="margin:4px 0 10px">Настройки появятся, когда программа прочитает граф.</div>
     <button class="btn pri mini" id="${p.view}-go" type="button" disabled>${kind === 'td' ? 'Сделать модель' : 'Сделать значок'}</button>
-    <div class="hint" id="${p.view}-out" style="margin-top:8px"></div></div>`;
+    <div class="hint" id="${p.view}-out" style="margin-top:8px"></div>
+    <div class="hint" style="margin-top:12px">Готовые ${kind === 'td' ? 'модели' : 'значки'} здесь же, в программе:
+      <button class="btn mini" id="${p.view}-gal-ref" type="button">Обновить список</button></div>
+    <select id="${p.view}-gal-sel" style="display:none;margin:6px 0;max-width:340px"></select>
+    <canvas id="${p.view}-canvas" style="display:none;width:100%;height:340px;background:#0e0e14;border-radius:12px"
+      title="Крутите мышью, колесо - ближе и дальше"></canvas>
+    <div id="${p.view}-pic" style="display:none;margin-top:6px"></div></div>`;
 };
 
 for (const kind of Object.keys(PAGE)) {
   const host = $('#' + PAGE[kind].view);
   if (host && !host.dataset.wired) { host.dataset.wired = '1'; host.innerHTML = card(kind); }
 }
-for (const kind of Object.keys(PAGE)) { wire(kind); refresh(kind); }
+for (const kind of Object.keys(PAGE)) { wire(kind); refresh(kind); loadGallery(kind); }
 
 /* Готовность протухает: файлы качаются в «Настройках», человек возвращается на «3D» - а блок
    всё ещё краснеет файлами, которые лежат на диске уже полчаса (так и случилось на самом

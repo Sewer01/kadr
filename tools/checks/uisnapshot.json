@@ -760,6 +760,8 @@
   "/api/long/state?run=",
   "/api/loras/custom",
   "/api/loras/custom/mode",
+  "/api/maker/file?kind=",
+  "/api/maker/files?kind=",
   "/api/maker/nodes?kind=",
   "/api/maker/open?kind=",
   "/api/maker/state?kind=${kind}",

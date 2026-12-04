@@ -13,6 +13,7 @@ import customwf
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -43,6 +44,199 @@ KINDS = {
 
 # свои файлы узлов значков (лежат в app/icon_nodes, едут в сборке как данные)
 OWN_NODE_FILES = ("loop_cleanup.py", "telegram_sticker_webm.py")
+
+# Настройки раздела, которые человек видит на странице. Каждый пункт - это узел и поле из
+# файла графа: страница строит поля из этого же списка и показывает то, что в графе сейчас,
+# поэтому подпись, узел и значение не могут разъехаться. Числа зажимаются в границы, выбор вне
+# списка не пишется вовсе: страница старше программы не должна ломать запуск.
+FIELDS = {
+    "td": (
+        {"k": "pic", "t": "sel", "label": "Размер картинки", "w": (("332:312", "width"), ("332:312", "height")),
+         "opts": ((512, "512 - быстрее"), (768, "768"), (1024, "1024 - подробнее")),
+         "hint": "больше - дольше и больше видеопамяти"},
+        {"k": "form", "t": "sel", "label": "Подробность формы", "w": (("332:330", "value"),),
+         "opts": ((1024, "1024 - обычно"), (1152, "1152"), (1280, "1280"), (1408, "1408"),
+                  (1536, "1536 - предел ядра")),
+         "hint": "ядро округляет до 128 и больше 1536 не берёт"},
+        {"k": "mesh", "t": "sel", "label": "Плотность сетки", "w": (("332:241", "resolution"),),
+         "opts": ((256, "256 - грубо, около 100 тыс. граней"), (384, "384"),
+                  (512, "512 - подробно, около 1 млн граней"), (768, "768 - очень долго")),
+         "hint": "плотнее - тяжелее файл и дольше"},
+        {"k": "faces", "t": "int", "label": "Граней в итоговой модели", "w": (("332:186", "target_face_count"),),
+         "min": 0, "max": 2_000_000, "step": 10_000, "hint": "0 - не ограничивать"},
+        {"k": "crease", "t": "int", "label": "Сглаживание рёбер, градусов", "w": (("332:238", "crease_angle"),),
+         "min": 0, "max": 180, "step": 5, "hint": "30 - держать острые рёбра, 180 - всё мягко"},
+        {"k": "bg", "t": "bool", "label": "Убирать фон автоматически", "w": (("332:248", "switch"),),
+         "hint": "выключите, чтобы взять прозрачность самой картинки"},
+        {"k": "quality", "t": "preset", "label": "Качество расчёта", "opts": (
+            ("fast", "Быстрее: 15 / 10 / 3 шага", (("332:3", "steps", 15), ("332:18", "steps", 10), ("332:23", "steps", 3))),
+            ("normal", "Обычно: 30 / 20 / 5 шагов", (("332:3", "steps", 30), ("332:18", "steps", 20), ("332:23", "steps", 5))),
+            ("slow", "Чище: 45 / 30 / 8 шагов", (("332:3", "steps", 45), ("332:18", "steps", 30), ("332:23", "steps", 8))))},
+        {"k": "batch", "t": "int", "label": "Вариантов за пуск", "w": (("332:87", "batch_size"),),
+         "min": 1, "max": 4, "step": 1, "hint": "каждый вариант считается заново"},
+        {"k": "rand", "t": "rand", "label": "Новый вариант каждый раз", "w": (("329", "value"),),
+         "hint": "тогда номер варианта не используется"},
+        {"k": "seed", "t": "int", "label": "Номер варианта", "w": (("329", "value"),),
+         "min": 0, "max": 9_000_000_000_000_000, "step": 1},
+    ),
+    "icon": (
+        {"k": "dur", "t": "sel", "label": "Длительность", "w": (("105:111", "value"),),
+         "opts": ((1, "1 секунда"), (2, "2 секунды"), (3, "3 секунды - обычно"), (5, "5 секунд - долго")),
+         "hint": "кадры ядро считает само: 24 в секунду, округляет под петлю"},
+        {"k": "sizeorig", "t": "bool", "label": "Размер как у картинки", "w": (("164", "value"),),
+         "hint": "выключите, чтобы задать размер ниже"},
+        {"k": "size", "t": "sel", "label": "Размер видео", "w": (("115", "megapixels"),),
+         "opts": ((0.25, "384 x 384 - быстрее"), (0.4, "632 x 632"), (0.6, "768 x 768 - как в образце")),
+         "hint": "квадрат; больше 768 этот граф не тянет"},
+        {"k": "speed", "t": "bool", "label": "Ускорять расчёт (6 шагов)", "w": (("105:126", "value"),),
+         "hint": "нужен файл ускорения; нет его - программа сама считает 20 шагов"},
+        {"k": "bg", "t": "preset", "label": "Вырезание фона", "opts": (
+            ("anyone", "Лучше качеством: MatAnyone2", (("231", "value", True),)),
+            ("rmbg", "Хорошо: нейросеть RMBG", (("231", "value", False), ("178", "value", False))),
+            ("green", "Быстро: по зелёному фону", (("231", "value", False), ("178", "value", True))))},
+        {"k": "edge", "t": "int", "label": "Край: съесть или вернуть",
+         "w": (("236", "expand"), ("132", "mask_offset"), ("226", "mask_offset")),
+         "min": -15, "max": 15, "step": 1,
+         "hint": "минус - съесть край, плюс - вернуть; на зелёном фоне не действует"},
+        {"k": "despill", "t": "bool", "label": "Убрать цвет по краю", "w": (("240", "despill"),)},
+        {"k": "edgecolor", "t": "sel", "label": "Какой цвет убирать с края", "w": (("240", "key_color"),),
+         "opts": (("green", "зелёный"), ("blue", "синий")), "hint": "цвет фона, на котором снято движение"},
+        {"k": "seam", "t": "bool", "label": "Подрезать шов цикла", "w": (("240", "find_loop"),),
+         "hint": "работает на роликах длиннее 41 кадра; для одной секунды лучше выключить"},
+        {"k": "side", "t": "sel", "label": "Сторона значка", "w": (("242", "side"), ("245", "side")),
+         "opts": ((256, "256 - лёгкий файл"), (512, "512 - предел Telegram")),
+         "hint": "Telegram всё равно сожмёт значок до 256 КБ"},
+        {"k": "folder", "t": "text", "label": "Папка для значков", "w": (("138", "value"),),
+         "hint": "папка в выводе ComfyUI; в неё лягут webm, webp и кадры"},
+        {"k": "subject", "t": "subject", "label": "Кто в кадре и что делает", "w": (("105:104", "prompt"),),
+         "split": "The background is",
+         "hint": "лучше по-английски; хвост про ровный фон и петлю программа оставит свой"},
+        {"k": "rand", "t": "rand", "label": "Новый вариант каждый раз", "w": (("105:15", "noise_seed"),)},
+        {"k": "seed", "t": "int", "label": "Номер варианта", "w": (("105:15", "noise_seed"),),
+         "min": 0, "max": 9_000_000_000_000_000, "step": 1},
+    ),
+}
+
+
+def _mk_write(graph, nid, fld, val, label, fixes):
+    """Одно поле одного узла. Если поле связано с другим узлом (список-ссылка), трогать
+    нельзя: граф перестанет считаться, а человек получит пустой ответ вместо модели."""
+    node = graph.get(nid)
+    if not node or "inputs" not in node:
+        fixes.append("настройку «" + label + "» этот граф не поддерживает")
+        return
+    old = node["inputs"].get(fld)
+    if isinstance(old, list):
+        fixes.append("настройка «" + label + "» в этом графе считается сама, не тронули")
+        return
+    if fld not in node["inputs"]:
+        # поля нет: дописать его нельзя - ядро не знает такого входа, и запуск упадёт на проверке
+        fixes.append("настройку «" + label + "» этот граф не поддерживает")
+        return
+    if old == val:
+        return
+    node["inputs"][fld] = val
+    fixes.append(label + ": " + str(old) + " -> " + str(val))
+
+
+def _mk_set_fields(key, graph, got, fixes):
+    """Настройки человека в графе. Ключей, которых нет в списке, не бывает: страница отдаёт
+    то же, что объявлено здесь, а всё постороннее просто игнорируется."""
+    for d in FIELDS.get(key, ()):
+        k = d["k"]
+        if k not in (got or {}):
+            continue
+        raw = got[k]
+        if d["t"] != "preset":
+            continue
+        hit = next((o for o in d["opts"] if o[0] == str(raw)), None)
+        if hit:
+            for nid, fld, val in hit[2]:
+                _mk_write(graph, nid, fld, val, d["label"] + " - " + hit[1], fixes)
+    for d in FIELDS.get(key, ()):
+        k = d["k"]
+        if k not in (got or {}) or d["t"] in ("rand", "preset"):
+            continue
+        raw = got[k]
+        if d["t"] == "subject":
+            # человек пишет, КТО в кадре и ЧТО делает, а вторую половину текста графа (ровный
+            # фон и «движение возвращается в исходную позу», на держится вырезание и петля)
+            # программа сохраняет: без неё значок теряет прозрачный фон и рвётся на цикле
+            txt = str(raw).strip()
+            if not txt:
+                continue
+            nid, fld = d["w"][0]
+            cur = str(((graph.get(nid) or {}).get("inputs") or {}).get(fld) or "")
+            mark = cur.find(d.get("split") or "")
+            tail = ("\n" + cur[mark:]) if mark > 0 else ""
+            _mk_write(graph, nid, fld, txt + tail, d["label"], fixes)
+            continue
+        if d["t"] == "text":
+            # короткая строка (имя папки): путь сюда человек руками не пишет, но и перенос
+            # чужой папки на другой диск нам не нужен - только имя подпапкой
+            val = re.sub(r"[^\w\-.]+", "-", str(raw).strip())[:48].strip("-")
+            if not val:
+                continue
+            for nid, fld in d["w"]:
+                _mk_write(graph, nid, fld, val, d["label"], fixes)
+            continue
+        if d["t"] == "bool":
+            val = str(raw).lower() in ("1", "true", "yes", "on", "да")
+        elif d["t"] == "int":
+            try:
+                val = int(float(raw))
+            except (TypeError, ValueError):
+                continue
+            val = max(d.get("min", 0), min(d.get("max", 10 ** 12), val))
+        else:
+            hit = next((o for o in d["opts"] if str(o[0]) == str(raw)), None)
+            if hit is None:
+                continue
+            val = hit[0]
+        for nid, fld in d["w"]:
+            _mk_write(graph, nid, fld, val, d["label"], fixes)
+    # галка «новый вариант каждый раз» - в последний проход: поле «номер варианта» приходит с
+    # страницы всегда заполненным, и без этого порядка число из него молча перебивало случайный
+    for d in FIELDS.get(key, ()):
+        if d["t"] != "rand" or d["k"] not in (got or {}):
+            continue
+        if str(got[d["k"]]).lower() in ("1", "true", "yes", "on", "да"):
+            for nid, fld in d["w"]:
+                _mk_write(graph, nid, fld, random.randint(1, 9_000_000_000_000_000), d["label"], fixes)
+
+
+def _mk_fields_ui(key, graph):
+    """Те же описания для страницы: с текущим значением из графа, чтобы человек видел, что
+    программа собирается отправить, а не общими словами."""
+    out = []
+    for d in FIELDS.get(key, ()):
+        nid, fld = (d["w"][0] if d.get("w") else (None, None))
+        cur = ((graph.get(nid) or {}).get("inputs") or {}).get(fld) if nid else None
+        if isinstance(cur, list):
+            cur = None
+        if d["t"] == "rand":
+            cur = None
+        elif d["t"] == "subject":
+            head = str(cur or "")
+            mark = head.find(d.get("split") or "")
+            cur = head[:mark].strip() if mark > 0 else head[:400]
+        elif d["t"] == "preset":
+            cur = next((o[0] for o in d["opts"]
+                        if all(((graph.get(n) or {}).get("inputs") or {}).get(f) == v for n, f, v in o[2])), None)
+        elif d["t"] == "int":
+            try:
+                cur = int(cur)
+            except (TypeError, ValueError):
+                cur = None
+        elif d["t"] == "sel" and cur is not None:
+            hit = next((o for o in d["opts"] if str(o[0]) == str(cur)), None)
+            cur = hit[0] if hit else None
+        opts = [] if d["t"] in ("rand", "bool", "subject", "text") else \
+            [{"v": o[0], "label": o[1]} for o in d.get("opts") or ()]
+        out.append({"k": d["k"], "t": d["t"], "label": d["label"], "hint": d.get("hint", ""),
+                    "value": cur, "min": d.get("min"), "max": d.get("max"), "step": d.get("step"),
+                    "opts": opts})
+    return out
 
 
 def _pack_weights_missing(root, p):
@@ -302,6 +496,7 @@ class MakerMixin:
             "на середине графа, честнее не делает.")
         return web.json_response({
             "kind": key, "title": kind["title"], "note": note, "nodes": nodes, "models": models,
+            "fields": _mk_fields_ui(key, self._maker_graph(kind)),
             "gb": round(sum(m["size"] for m in kind["models"]) / 1e9, 1),
             "own": sorted(own),
             "packs": [{"name": p["name"], "title": p.get("title") or p["name"], "url": "https://github.com/" + p["repo"],
@@ -497,6 +692,53 @@ class MakerMixin:
                              + " (эта ветка выключена и не считается)")
         return fixes
 
+    def _mk_out(self, key):
+        """Куда раздел кладёт результат и какие файлы из там показывать."""
+        if key == "icon":
+            root = self.comfy_root()
+            base = Path(root) / "ComfyUI" / "output" if root else None
+            where = next((d for d in (base / "video_alpha" / "telegram", base / "video_alpha")
+                          if base and d.is_dir()), None)
+            return where, ("*.webm", "*.webp")
+        return DATA_DIR / "3d", ("*.glb", "*.obj", "*.fbx")
+
+    async def h_maker_files(self, req):
+        """GET: что уже лежит в папке результата - по этому списку страница и показывает
+        готовые модели/значки, не заставляя человека идти в проводник."""
+        key = (req.query.get("kind") or "td").split(":")[0]
+        where, pats = self._mk_out(key)
+        files = []
+        if where and where.is_dir():
+            for pat in pats:
+                for p in where.glob(pat):
+                    try:
+                        st = p.stat()
+                    except OSError:
+                        continue
+                    if p.is_file():
+                        files.append({"name": p.name, "size": st.st_size, "mtime": int(st.st_mtime)})
+        files.sort(key=lambda f: f["mtime"], reverse=True)
+        return web.json_response({"path": str(where) if where else "", "files": files[:24]})
+
+    async def h_maker_file(self, req):
+        """GET: один файл результата по имени - окно просмотра берёт его как обычный адрес.
+
+        Имя берётся из списка выше, поэтому проверка одна: никаких разделителей пути и никаких
+        выходов за папку раздела. Сетка и значок - файлы самого человека.
+        """
+        key = (req.query.get("kind") or "td").split(":")[0]
+        where, _ = self._mk_out(key)
+        raw = str(req.query.get("name") or "")
+        if not where or not raw or Path(raw).name != raw:
+            return web.json_response({"error": "имя файла не похоже на файл"}, status=400)
+        f = where / raw
+        try:
+            if not f.is_file() or not str(f.resolve()).lower().startswith(str(where.resolve()).lower()):
+                return web.json_response({"error": "такого файла в папке раздела нет"}, status=404)
+        except OSError:
+            return web.json_response({"error": "файл не открыть"}, status=404)
+        return web.FileResponse(f)
+
     async def h_maker_open(self, req):
         """POST: открывает в проводнике папку с готовым результатом раздела.
 
@@ -506,25 +748,22 @@ class MakerMixin:
         Библиотеку попадает обычный mp4, который удобно смотреть.
         """
         key = (req.query.get("kind") or "td").split(":")[0]
-        if key == "icon":
-            root = self.comfy_root()
-            base = Path(root) / "ComfyUI" / "output" if root else None
-            cands = [base / "video_alpha" / "telegram", base / "video_alpha"] if base else []
-            where = next((d for d in cands if d.is_dir()), None)
-            patt = "*.webm"
-            if where is None:
-                return web.json_response({"error": "Папка значков появится после первого расчёта"}, status=409)
-        else:
-            where, patt = DATA_DIR / "3d", "*.glb"
+        where, pats = self._mk_out(key)
+        if where is None:
+            return web.json_response({"error": "Папка значков появится после первого расчёта"}, status=409)
+        if key != "icon":
             where.mkdir(parents=True, exist_ok=True)
         try:
             os.startfile(str(where))      # noqa: S606 - папка своя, её просит открыть сам человек
         except Exception as e:
             return web.json_response({"error": "Проводник не открылся: " + str(e)}, status=500)
-        try:
-            files = sorted(where.glob(patt), key=lambda p: p.stat().st_mtime, reverse=True)
-        except OSError:
-            files = []
+        files = []
+        for pat in pats:
+            try:
+                files += [p for p in where.glob(pat) if p.is_file()]
+            except OSError:
+                continue
+        files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         return web.json_response({"ok": True, "path": str(where),
                                   "newest": str(files[0]) if files else ""})
 
@@ -566,7 +805,16 @@ class MakerMixin:
                                       + " ГБ): " + ", ".join(lost)
                                       + ". Они скачиваются кнопками в «Настройках» → «Модели»."}, status=409)
         graph = self._maker_graph(kind)
-        fixes = self._mk_fit_graph(kind, graph)
+        # сначала настройки страницы, потом подгонка файлов: если человек попросил ускорение,
+        # а файла ускорения нет, подгонка имеет право передумать и сказать об этом вслух
+        try:
+            got = json.loads(req.query.get("s") or "{}")
+        except ValueError:
+            got = {}
+        fixes = []
+        if isinstance(got, dict):
+            _mk_set_fields(key, graph, got, fixes)
+        fixes += self._mk_fit_graph(kind, graph)
         if fixes:
             _applog("раздел «" + kind["title"] + "»: граф подогнан под файлы на диске - " + "; ".join(fixes))
         img = _one(graph, "LoadImage")
