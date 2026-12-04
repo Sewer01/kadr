@@ -113,6 +113,77 @@ FORMATS = ("glb", "obj", "fbx")
 MAX_PIC = 20 * 1024 * 1024
 
 
+def _mk_sibling(root, fname):
+    """Файл ускорения той же серии, который у человека есть: берём тот, чьё имя совпадает с
+    запрошенным дольше всего («minimax_h3_fl2v_turbo_4step_v...»), а не первую LoRA подряд.
+    Совпадением короче 16 букв пользуемся только если оно явно про ту же модель."""
+    if not root:
+        return ""
+    d = Path(root) / "ComfyUI" / "models" / "loras"
+    if not d.is_dir():
+        return ""
+    low, best, best_len = fname.lower(), "", 0
+    try:
+        cands = list(d.rglob("*.safetensors"))
+    except OSError:
+        return ""
+    for p in cands:
+        nm = p.name.lower()
+        i = 0
+        while i < min(len(low), len(nm)) and low[i] == nm[i]:
+            i += 1
+        if i > best_len:
+            best, best_len = str(p.relative_to(d)), i
+    return best if best_len >= 16 else ""
+
+
+def _mk_video_dirs(root):
+    """Папки, ролики из которых ядро показывает в списке: input и output."""
+    if not root:
+        return []
+    base = Path(root) / "ComfyUI"
+    return [p for p in (base / "input", base / "output") if p.is_dir()]
+
+
+def _mk_video_has(root, name):
+    """Есть ли ролик с таким именем там, где его видит ядро."""
+    base = name.replace("/", "\\").rsplit("\\", 1)[-1]
+    if not base:
+        return False
+    for d in _mk_video_dirs(root):
+        try:
+            if next((p for p in d.rglob(base) if p.is_file()), None):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _mk_video_any(root):
+    """Самый маленький ролик человека: годится заглушкой для ветки, которая не считается.
+    Имя отдаём так, как его показывает ядро - с подпапкой и через «/»."""
+    best, dirs = None, _mk_video_dirs(root)
+    for d in dirs:
+        for ext in ("*.mp4", "*.webm", "*.mov"):
+            try:
+                for p in d.rglob(ext):
+                    try:
+                        size = p.stat().st_size
+                    except OSError:
+                        continue
+                    if size > 4096 and (best is None or size < best[1]):
+                        best = (p, size)
+            except OSError:
+                continue
+    if not best:
+        return ""
+    p = best[0]
+    for d in dirs:
+        if str(p).lower().startswith(str(d).lower()):
+            return str(p.relative_to(d)).replace("\\", "/")
+    return p.name
+
+
 def _one(graph, cls):
     """id первой ноды такого класса: в этих графах таких нод по одной."""
     return next((nid for nid, n in graph.items() if n["class_type"] == cls), None)
@@ -331,6 +402,7 @@ class MakerMixin:
         найденного файла. Так же и с LoRA ускорения: если её файла нет, граф просит считать без
         неё - для этого в нём уже стоит переключатель."""
         root = self._maker_models_root()
+        croot = self.comfy_root()      # корень ComfyUI: в нём папки loras, input и output
         fixes = []
         names = {m["file"].lower() for m in kind["models"]}
         for node in graph.values():
@@ -345,9 +417,26 @@ class MakerMixin:
                 if rel and rel != val:
                     inp[key] = rel
                     fixes.append("файл " + base + " взят оттуда, где он у вас лежит (" + rel + ")")
-        loose = [nid for nid, n in graph.items()
-                 if n.get("class_type") == "LoraLoaderModelOnly"
-                 and not _mk_rel(root, str((n.get("inputs") or {}).get("lora_name") or "").rsplit("\\", 1)[-1])]
+        # LoRA ускорения. Файла, который просит граф, у человека может не быть, и одного
+        # «считать без него» мало: ядро проверяет ВСЕ узлы заранее и отказывает всему запуску,
+        # даже если узел стоит за выключенным переключателем. Поэтому сначала ищем похожий
+        # файл той же серии, и только если его нет - просим граф считать без ускорения.
+        loose = []
+        for nid, n in graph.items():
+            if n.get("class_type") != "LoraLoaderModelOnly":
+                continue
+            inp = n.get("inputs") or {}
+            cur = str(inp.get("lora_name") or "")
+            base = cur.rsplit("\\", 1)[-1]
+            if not base or _mk_rel(root, base):
+                continue
+            alt = _mk_sibling(croot, base)
+            if alt:
+                inp["lora_name"] = alt
+                fixes.append("файла ускорения " + base + " нет - взят похожий " + alt
+                             + ": скорость та же, оттенок результата может немного отличаться")
+            else:
+                loose.append(nid)
         for n in graph.values():
             if n.get("class_type") != "ComfySwitchNode" or not loose:
                 continue
@@ -364,6 +453,22 @@ class MakerMixin:
                     if want != boolnode["inputs"]["value"]:
                         fixes.append("файла ускорения (LoRA) нет - считаем без него, это дольше, "
                                      "но результат тот же")
+        # Второй вход графа значков - ролик из примера автора. Его файла у человека нет, а
+        # проверка ядра идёт по всем узлам: отказ получал весь запуск, хотя к картинке эта
+        # ветка не относится (она за переключателем). Подставляем любой ролик человека: ветка
+        # не считается, но проверку проходит.
+        for n in graph.values():
+            if n.get("class_type") != "LoadVideo":
+                continue
+            inp = n.get("inputs") or {}
+            cur = str(inp.get("file") or "")
+            if cur and _mk_video_has(croot, cur):
+                continue
+            alt = _mk_video_any(croot)
+            if alt:
+                inp["file"] = alt
+                fixes.append("пример ролика из графа лежит не у вас - подставлен ваш " + alt
+                             + " (эта ветка выключена и не считается)")
         return fixes
 
     async def h_maker_open(self, req):
