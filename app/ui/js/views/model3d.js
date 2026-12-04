@@ -10,7 +10,7 @@
 
 import { $, esc, toast } from '../core/util.js';
 import { postJSON } from '../core/net.js';
-import { goTo } from '../core/tabs.js';
+import { goTo, onNav } from '../core/tabs.js';
 import { promptHandlers } from '../ui/scenario.js';
 import { qAdd } from './queue.js';
 
@@ -22,6 +22,7 @@ const PAGE = {
 };
 
 const state = {};   // kind -> {последний ответ /api/maker/state}
+let lastCheck = 0;  // когда готовность проверяли в последний раз
 const gb = n => (n / 1e9).toFixed(2).replace('.', ',') + ' ГБ';
 
 /* Одна строка готовности. Текст экранируем всегда: раньше сюда же попадали теги ссылки, и
@@ -70,6 +71,7 @@ async function refresh(kind) {
   try { s = await (await fetch(`/api/maker/state?kind=${kind}`, { cache: 'no-store' })).json(); }
   catch (e) { s = { error: 'Сервер не ответил: ' + e.message }; }
   state[kind] = s;
+  lastCheck = Date.now();
   paintState(kind, s);
   const go = $('#' + PAGE[kind].view + '-go');
   if (go) go.disabled = !s.can_make;
@@ -124,3 +126,14 @@ for (const kind of Object.keys(PAGE)) {
   if (host && !host.dataset.wired) { host.dataset.wired = '1'; host.innerHTML = card(kind); }
 }
 for (const kind of Object.keys(PAGE)) { wire(kind); refresh(kind); }
+
+/* Готовность протухает: файлы качаются в «Настройках», человек возвращается на «3D» - а блок
+   всё ещё краснеет файлами, которые лежат на диске уже полчаса (так и случилось на самом
+   деле). Заново проверяем: когда что-то докачалось, когда вернулись в окно программы и когда
+   открыли страницу. Зовёт это models.js по window.tdReadyCheck по конце скачивания. */
+window.tdReadyCheck = () => { for (const k of Object.keys(PAGE)) { state[k] = null; refresh(k); } };
+const recheck = () => { if (Date.now() - lastCheck > 15000) window.tdReadyCheck(); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) recheck(); });
+window.addEventListener('focus', recheck);
+onNav('td', () => { if (state.td && !state.td.can_make) { state.td = null; refresh('td'); } });
+onNav('icon', () => { if (state.icon && !state.icon.can_make) { state.icon = null; refresh('icon'); } });

@@ -514,7 +514,12 @@ export function onMdl(m) {
     /* полосы в строках нужны только на время качания: статус принесёт «есть», и строка сама
        перекрасится в «загружено» */
     mdDropProg(ok ? 12000 : 40000);
-    if (ok) { $('#mdDlB').style.width = '100%'; loadStatus(); setTimeout(() => { card.hidden = true; }, 6000); }
+    if (ok) {
+      $('#mdDlB').style.width = '100%'; loadStatus(); setTimeout(() => { card.hidden = true; }, 6000);
+      /* разделы, которые ждут эти файлы, не должны оставаться красными: «3D» перепроверяет
+         готовность сам, как только скачивание закончилось */
+      if (window.tdReadyCheck) window.tdReadyCheck();
+    }
     return;
   }
   if (m.label) $('#mdDlL').textContent = m.label + (m.count > 1 ? ` · файл ${m.index} из ${m.count}` : '');
