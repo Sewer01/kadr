@@ -6,7 +6,7 @@
 """
 
 from aiohttp import web, FormData
-import applog as _applog
+from applog import applog as _applog   # вызываемая функция, а не модуль: модуль не вызывается
 import asyncio
 import catalog
 import customwf
@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import traceback
 import updates
 import zipfile
 from pathlib import Path
@@ -383,6 +384,19 @@ class MakerMixin:
                                   "newest": str(files[0]) if files else ""})
 
     async def h_maker_make(self, req):
+        """Наружный слой запуска: любая ошибка здесь обязана быть названа.
+
+        Прежний голый 500 человек видел как «кнопка не работает»: в журнале установившейся
+        версии трейсировки нет (у приложения нет консоли), поэтому причину приходилось искать
+        перебором. Текст ошибки идёт и в окно, и в журнал.
+        """
+        try:
+            return await self._maker_make(req)
+        except Exception as e:      # noqa: BLE001 - показываем как есть, с трассировкой в журнал
+            _applog("расчёт не начался: " + traceback.format_exc(limit=8).replace("\n", " ⏐ "))
+            return web.json_response({"error": "Расчёт не начался: " + str(e)[:300]}, status=500)
+
+    async def _maker_make(self, req):
         """POST байтами картинки: картинка -> Trellis 2 -> файл модели. Файл забирает
         jobs.finish_job (узел сохранения отдаёт путь строкой) и кладёт его в папку данных."""
         key = (req.query.get("kind") or "td").strip().lower()
