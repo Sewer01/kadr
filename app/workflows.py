@@ -908,20 +908,22 @@ def _heard_audio(g, audio, vocals, bed_file, ids, sing=""):
                 файла и потому сочинённый звук не продолжается на стыке и лесенка затухания
                 ему не нужна (`_audio_fade`).
     Без `audio` ни одна нода не появляется: модель сочиняет звук сама, как когда файла нет.
-    Фон берётся из файла, а не из отделённого голоса: в удержанном голосе музыки нет,
-    и фоном играл бы только голос. Исключение - `sing="vocal"` ниже: там фон берётся ровно
-    из того же разделения, но из ВТОРОГО выхода узла, то есть из минуса.
+    Фон фильма всегда берётся из файла, а не из отделённого голоса: в удержанном голосе музыки
+    нет, и фоном играл бы только голос.
 
     `sing` - режим поющей сцены Большого музыкального клипа: на сцене включён флаг «Слова
     <Audio 1> этой сцены, только для информации», words = "". "" - как во всех студиях
     раньше. "vocal" - модель держит отделённый голос
-    своего участка трека (губы идут за словами песни, как в разделе «Клип»), а фоном ролика
-    играет минус: MelBandRoFormerSampler отдаёт двумя выходами (vocals, instruments), и
-    второй - это инструменты. Ровная копия трека тут не нужна: фоном играет не трек.
+    своего участка трека (губы идут за словами песни, как в разделе «Клип»), а в фильме играет
+    подлинник трека: разделение нужно только для точных губ, из склеенных дорожек песня
+    звучит хуже целого файла.
     "track" - модели отделения голоса в этом ComfyUI нет, поэтому держим подлинник целиком
     (ровно то, что делает раздел «Клип», когда ему дают песню как есть): губы идут за
-    звуком трека, минусом отдельно фон не делают - фон и есть этот трек, и вторая его
-    копия под ним только подняла бы громкость (см. `sing` в long_part_graph).
+    звуком трека.
+    "bed" - сцена НЕ поёт («поёт» выключена): латент держится ТИШИНОЙ (`silence` в
+    `_held_audio_latent`) - модели не под что открывать рот, и в фильме играет трек.
+    Во всех трёх режимах звуком сцены становится кусок трека (`only` в `_bed_under_model`),
+    а не сочинённый моделью звук, поэтому уровень музыки не скачет от сцены к сцене.
     """
     src_id, loader_id, sep_id, bed_id = ids
     heard = [src_id, 0]     # what the model hears; the finished video always carries the full track
@@ -933,8 +935,9 @@ def _heard_audio(g, audio, vocals, bed_file, ids, sing=""):
             g[loader_id] = {"class_type": "MelBandRoFormerModelLoader", "inputs": {"model_name": vocals}}
             g[sep_id] = {"class_type": "MelBandRoFormerSampler", "inputs": {"model": [loader_id, 0], "audio": [src_id, 0]}}
             heard = [sep_id, 0]
-            if sing == "vocal":   # фон ролика = минус: второй выход того же разделения
-                bed_src = [sep_id, 1]
+            # `sing="vocal"` больше не переключает фон на минус: в клипе фильм играет вашим треком
+            # целиком (как в источнике), а разделение нужно только чтобы держать вокал в латенте -
+            # оно двигает губами. Из двух отделённых дорожек ролик звучал бы хуже целого файла.
         elif sing == "track":   # отделения голоса нет: держим трек целиком, как раздел «Клип»
             held = True
         if bed_file and bed_src == [src_id, 0]:   # ровная копия грузится СВОЕЙ нодой: нумерованные ноды
@@ -943,13 +946,17 @@ def _heard_audio(g, audio, vocals, bed_file, ids, sing=""):
     return heard, bed_src, held
 
 
-def _held_audio_latent(add, heard, at, total, audio_vae, src_len=0.0, loop=False, notes=None):
-    """Прижатие звукового латента - то, что решает, чей звук играет в фильме.
+def _held_audio_latent(add, heard, at, total, audio_vae, src_len=0.0, loop=False, notes=None, silence=False):
+    """Прижатие звукового латента - то, что решает, под что модель открывает рот.
 
     С галочкой «модель слушает только голос» кусок голоса из файла держится нулевой маской
     (ноль в маске - держи как есть), поэтому губы точные, а голос в ролике подлинный. Без
     галочки помощник не вызывается вовсе: латент чистый, как когда файла нет вовсе, и модель
     сочиняет звук сама - иначе она продолжает трек человека, и в фильме слышна только музыка.
+    `silence` - держать ТИШИНОЙ (`EmptyAudio` той же длины) вместо куска файла: так устроен
+    проигрыш Большого клипа по образцу источника - модели нечего петь, под тишину она рот не
+    открывает, а в фильме играет трек человека (его даёт вызывающий, не звуковой латент).
+    Гранины куска тут не нужны: тишина имеет ровно длину сцены.
     `heard` - то, что слушает модель (`_heard_audio`), `at` - с какой секунды трека начинается
     эта сцена, `total` - кадров в сцене, `audio_vae` - нода звукового VAE.
     `src_len`/`loop`/`notes` - защита границ куска (`_audio_piece`): раньше сцена, старт
@@ -958,6 +965,11 @@ def _held_audio_latent(add, heard, at, total, audio_vae, src_len=0.0, loop=False
     (трек короче сцены, а повтора человек не включал): вызывающий оставляет чистый латент,
     то есть делает без прижатия, и честно говорит об этом.
     """
+    if silence:
+        trim = add("EmptyAudio", duration=round(total / FPS, 3), sample_rate=48000, channels=2)
+        enc = add("VAEEncodeAudio", audio=[trim, 0], vae=audio_vae)
+        amask = add("SolidMask", value=0.0, width=_audio_tokens(total), height=2)
+        return [add("SetLatentNoiseMask", samples=[enc, 0], mask=[amask, 0]), 0]
     piece = _audio_piece(add, heard, round(at, 3), round(total / FPS, 3), src_len, loop, notes,
                          "прижатие голоса из файла")
     if piece is None:
@@ -1128,10 +1140,11 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
             g[ref]["inputs"][f"ref_images.ref_image_{len(refs)}"] = face_img
         new = add("LTXVSeparateAVLatent", av_latent=[ref, 1])
         a_lat = [new, 1]   # звук сочиняет модель: латент чистый, как когда общего файла нет
-        hold = held   # по этой сцене: прижатие может и не состояться, если куска голоса нет
-        if held:   # кусок голоса из файла держится нулевой маской: общее прижатие `_held_audio_latent`
+        hold = held or sing == "bed"   # по этой сцене: прижатие может и не состояться, если куска голоса нет
+        if held or sing == "bed":   # кусок голоса (или тишина проигрыша) держится нулевой маской: `_held_audio_latent`
             ptr = start + (p["acc_before"] - ov) / FPS if i else start
-            lat = _held_audio_latent(add, heard, ptr, total, ["7", 0], src_len=audio_dur, loop=loop, notes=notes)
+            lat = _held_audio_latent(add, heard, ptr, total, ["7", 0], src_len=audio_dur, loop=loop, notes=notes,
+                                     silence=(sing == "bed"))
             if lat:
                 a_lat = lat
             else:
@@ -1170,7 +1183,7 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
         stages.update({ref: "encode", smp: "sample", img: "decode"})
         scene_of[smp] = i
         prev_lat, prev_img = [smp, 1], all_img
-    if audio and sing != "track":
+    if audio:
         need = round(plan[-1]["acc"] / FPS, 3)
         left = max(0.0, float(audio_dur or 0) - float(start))
         bed_used, bed_at = bed_src, float(start)
@@ -1181,11 +1194,12 @@ def long_graph(m, scenes, width, height, seed, images, audio=None, start=0.0, pi
             looped = _loop_track(add, bed_src, left, need)
             if looped:
                 bed_used, bed_at, bed_len = looped, 0.0, 0.0
-        # Дорожка человека в фильме не одна: сверху играет звук модели (или голос, который модель
-        # из файла держит), а файл - фоном тише, иначе музыка забивает речь. Уровень фона берётся
-        # с ползунка, а длину смеси задаёт звук модели, поэтому короткий трек не обрывает ролик.
+        # Клип (`sing` не пустой) несёт в фильме ваш трек своей громкостью - как в источнике:
+        # латент только двигает губами, а сочинённый моделью звук в ролик не кладётся. В
+        # Киностудии и «Экшн фильме» (`sing=""`) сверху играет звук модели, а файл - фоном тише
+        # с ползунка, иначе музыка забивает речь; длину смеси задаёт звук модели.
         final_a = _bed_under_model(add, bed_used, bed_at, need, prev_aud, stages, bed_db,
-                                   src_len=bed_len, loop=loop, notes=notes, only=(sing == "bed"))
+                                   src_len=bed_len, loop=loop, notes=notes, only=bool(sing))
     else:
         final_a = prev_aud
     vid, save, sep2, tail, keep = _save_clip_and_state(add, prev_img, final_a, prev_lat, "H3Workspace/long")
@@ -1256,10 +1270,13 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
         g[ref]["inputs"][f"ref_images.ref_image_{len(refs)}"] = face_img
     new = add("LTXVSeparateAVLatent", av_latent=[ref, 1])
     a_lat = [new, 1]   # звук сочиняет модель: латент чистый, как когда общего файла нет
-    hold = held   # прижатие может и не состояться: куска голоса может не быть (трек короче сцены)
-    if held:   # прижатие звукового латента - общее со всеми студиями (`_held_audio_latent`)
+    hold = held or sing == "bed"   # прижатие может и не состояться: куска голоса может не быть (трек короче сцены)
+    if hold:   # прижатие звукового латента - общее со всеми студиями (`_held_audio_latent`)
         ptr = max(0.0, start - ov / FPS) if cont else start + ((p["acc_before"] - ov) / FPS if k else 0)
-        lat = _held_audio_latent(add, heard, ptr, total, ["7", 0], src_len=audio_dur, loop=loop, notes=notes)
+        # "bed": держим тишину (образец источника) - нечего петь, рот закрыт; "vocal"/"track":
+        # держим голос или трек, и губы идут за словами
+        lat = _held_audio_latent(add, heard, ptr, total, ["7", 0], src_len=audio_dur, loop=loop, notes=notes,
+                                 silence=(sing == "bed"))
         if lat:
             a_lat = lat
         else:
@@ -1292,9 +1309,7 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
     # soft edges: this clip is joined to the others later, a jump of sound at the join is hidden by a short fade
     # лесенка нужна только сочинённому звуку: держит модель голос из файла - лесенка резала бы речь
     aud = _audio_fade(add, aud, round(clip_len / FPS, 3), head=bool((k or cont) and not hold), tail=not hold)
-    if audio and sing != "track":
-        # с "track" отдельного фона нет: в клипе уже лежит удержанный трек целиком,
-        # вторая его копия под ним только подняла бы громкость
+    if audio:
         a0 = start + (p["acc_before"] / FPS if k else 0)
         bed_len = float(audio_dur or 0)
         if loop and audio_dur and a0 > float(audio_dur) - 0.4:
@@ -1307,10 +1322,13 @@ def long_part_graph(m, scenes, k, width, height, seed, images, audio=None, start
                 srcb = bed_src
         else:
             srcb = bed_src
-        # трек человека играет фоном тише (уровень с ползунка), звук модели (или удержанный голос) -
-        # сверху и задаёт длину смеси, поэтому короткий трек не обрывает клип; речь слышна
+        # Клип (`sing` не пустой): звуком сцены становится кусок вашего трека своей громкостью -
+        # как в источнике, где ролик с фоном всегда несёт файл, а латент лишь двигает губами.
+        # Сочинённый моделью звук при этом выбрасывается, поэтому уровень музыки не скачет между
+        # поющими и не поющими сценами. В остальных студиях (`sing=""`) трек играет фоном тише
+        # звука модели, чтобы речь была слышна (см. `_audio_bed_mix`).
         aud = _bed_under_model(add, srcb, round(a0, 3), round(clip_len / FPS, 3), aud, stages, bed_db,
-                               src_len=bed_len, loop=loop, notes=notes, only=(sing == "bed"))
+                               src_len=bed_len, loop=loop, notes=notes, only=bool(sing))
     vid, save, sep2, tail, keep = _save_clip_and_state(add, frames_out, aud, [smp, 1], "H3Workspace/long_part")
     stages.update({ref: "encode", smp: "sample", img: "decode", vid: "save", save: "save", sep2: "save", tail: "save", keep: "save"})
     stages["__scenes__"] = {"n": len(scenes), "map": {smp: k}}

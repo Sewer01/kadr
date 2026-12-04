@@ -233,6 +233,15 @@ def cases(wf):
     add("long_part_k1_newshot_face", two(
         wf.long_part_graph, M, SCENES, 1, W, H, SEED, IMAGES, None, 0.0, M["pika_lora"], (), "match",
         None, None, None, None, (False, True), face="h3s_face_run_0.latent"))
+    # Поющая сцена клипа: с отделением голоса и без него. Звуком ролика в обоих случаях идёт
+    # трек человека, а латент держится голосом (или треком) - этим клип отличается от других
+    # студий, где трек лежит фоном под сочинённым моделью звуком
+    add("long_part_k0_sing_vocal", two(
+        wf.long_part_graph, M, SCENES, 0, W, H, SEED, IMAGES, AUDIO, START, M["pika_lora"], (), "match",
+        VOCALS, None, None, None, False, (), False, True, AUDIO_DUR, SCENE_AUDIOS, BED_DB, None, "vocal"))
+    add("long_part_k0_sing_track", two(
+        wf.long_part_graph, M, SCENES, 0, W, H, SEED, IMAGES, AUDIO, START, M["pika_lora"], (), "match",
+        None, None, None, None, False, (), False, True, AUDIO_DUR, SCENE_AUDIOS, BED_DB, None, "track"))
 
     # Экшн-видео: обычная схема и точная схема оригинала
     add("action_simple", two(wf.action_graph, M, "драка под дождём", W, H, 8, SEED, IMAGES, REF_AUDIOS,
