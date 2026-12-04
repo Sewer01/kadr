@@ -11,6 +11,10 @@ MEDIA = {  # (node class, input) -> kind of file the input takes
     ("VHS_LoadVideo", "video"): "video", ("LoadVideo", "file"): "video",
 }
 OUTPUTS_VIDEO = {"SaveVideo", "VHS_VideoCombine", "SaveAnimatedWEBP", "SaveAnimatedPNG", "SaveWEBM"}
+# 3D-модель: этим заканчиваются графы Trellis 2 и TripoSplat («Save 3D» пишет файл на диск,
+# «Mesh to File 3D» - второй способ). Свои workflow должны понимать, что такой граф не пустой.
+OUTPUTS_3D = {"SSave3D", "MeshToFile3D", "Save3D", "SaveMesh"}
+MESH_EXT = (".glb", ".gltf", ".obj", ".fbx", ".ply", ".stl", ".splat", ".spz")
 PROMPT_NAMES = {"text", "prompt", "positive_prompt", "negative_prompt", "text_g", "text_l", "caption"}
 SIZE_NAMES = {"width", "height"}
 LENGTH_NAMES = {"length", "frames", "num_frames", "frame_count", "video_length", "duration", "seconds", "frame_rate_length"}
@@ -146,8 +150,10 @@ def analyze(graph, infos):
                 w.pop("options", None)
             widgets.append(w)
     outputs = [n["class_type"] for n in graph.values() if n["class_type"] in OUTPUTS_VIDEO]
-    if not outputs and not any(n["class_type"] == "SaveImage" for n in graph.values()):
-        notes.append("В этом workflow нет узла сохранения (видео или изображения): результат не попадёт в Библиотеку.")
+    mesh = [n["class_type"] for n in graph.values() if n["class_type"] in OUTPUTS_3D]
+    if not outputs and not mesh and not any(n["class_type"] == "SaveImage" for n in graph.values()):
+        notes.append("В этом workflow нет узла сохранения (видео, изображения или 3D-модели): "
+                     "результат не попадёт в программу.")
     return {"widgets": widgets, "missing_nodes": missing_nodes, "notes": notes}
 
 
@@ -178,7 +184,7 @@ def stage_map(graph):
             stages[nid] = "decode"
         elif re.search(r"upscal|upsampl", low):
             stages[nid] = "upscale"
-        elif c in OUTPUTS_VIDEO or low.startswith("save") or "videocombine" in low:
+        elif c in OUTPUTS_VIDEO or c in OUTPUTS_3D or low.startswith("save") or "videocombine" in low or "tofile3d" in low:
             stages[nid] = "save"
         elif (low.endswith("loader") or low.startswith("load")) and (c, "image") not in MEDIA and not c.startswith("LoadAudio"):
             stages[nid] = "load"

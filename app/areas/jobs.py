@@ -12,6 +12,7 @@ from paths import CLIENT_ID, DATA_DIR, LONG_DIR, QUEUE_FILE, REF_DIR, TIMINGS
 import asyncio
 import catalog
 import cloud
+import customwf
 import forecast
 import json
 import mp4info
@@ -27,6 +28,40 @@ BIN_PREVIEW = 1
 
 
 BIN_PREVIEW_META = 4
+
+# 3D-модель на диске: чем может закончиться граф Trellis 2 / TripoSplat. Библиотека пока
+# показывает картинки и ролики, поэтому модель лежит отдельной папкой о ней говорит ссылка.
+MESH_EXT = customwf.MESH_EXT
+
+
+def mesh_outputs(outputs):
+    """Файлы моделей из истории ComfyUI.
+
+    «Save 3D» (SSave3D) отдаёт путь СТРОКОЙ, а не словарём с filename, поэтому здесь разбираются
+    обе формы: словарь с filename и просто строка вида "3D/голова.glb". Возвращает список
+    {filename, subfolder, type} - то, чем /view качает файл.
+    """
+    got = []
+    for out in (outputs or {}).values():
+        for lst in out.values():
+            if not isinstance(lst, list):
+                continue
+            for v in lst:
+                if isinstance(v, dict) and str(v.get("filename", "")).lower().endswith(MESH_EXT):
+                    got.append({"filename": Path(str(v["filename"]).replace("\\", "/")).name,
+                                "subfolder": str(v.get("subfolder", "")).replace("\\", "/").strip("/"),
+                                "type": v.get("type", "output")})
+                elif isinstance(v, str) and v.lower().endswith(MESH_EXT):
+                    p = v.replace("\\", "/").strip("/")
+                    got.append({"filename": p.split("/")[-1], "subfolder": "/".join(p.split("/")[:-1]),
+                                "type": "output"})
+    seen, uniq = set(), []
+    for f in got:
+        key = (f["subfolder"], f["filename"])
+        if key not in seen:
+            seen.add(key)
+            uniq.append(f)
+    return uniq
 
 
 class QueueMixin:
@@ -225,6 +260,36 @@ class QueueMixin:
                     self.note_error(f"Не удалось сохранить состояние сцены: {e}")
         images = [f for f in files if f["filename"].lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
                   and f.get("type", "output") == "output"]
+        meshes = mesh_outputs(outputs)
+        if meshes and not videos and not images:
+            # Граф 3D-модели (Trellis 2, TripoSplat): на диске glb/obj/fbx, а не ролик. В
+            # Библиотеке пока только картинки и видео, поэтому модель кладём в свою папку и
+            # говорим человеку путь - иначе работа выглядела бы как падение («ни видео, ни
+            # изображения»), хотя файл лежал бы в ComfyUI.
+            where = DATA_DIR / "3d"
+            where.mkdir(parents=True, exist_ok=True)
+            saved = []
+            for f in meshes:
+                try:
+                    async with self.session.get(self.comfy + "/view", params={
+                            "filename": f["filename"], "subfolder": f["subfolder"], "type": f["type"]}) as r:
+                        body = await r.read()
+                    if r.status == 200 and body:
+                        target = where / f["filename"]
+                        target.write_bytes(body)
+                        saved.append(str(target))
+                except Exception as e:
+                    self.note_error(f"Не удалось скачать 3D-модель: {e}")
+            self.remember(job)
+            if saved:
+                await self.broadcast({"type": "notice",
+                                      "text": "3D-модель готова: " + ", ".join(saved)})
+                await self.broadcast({"type": "done", "prompt_id": pid, "item": None, "files": saved})
+            else:
+                self.note_error("ComfyUI закончил работу с 3D-графом, но файл модели не отдал")
+                await self.broadcast({"type": "error", "prompt_id": pid,
+                                      "message": "ComfyUI закончил, но файл 3D-модели не отдал"})
+            return
         if not videos and not images:
             self.note_error("ComfyUI закончил работу, но не вернул ни видео, ни изображение")
             await self.broadcast({"type": "error", "prompt_id": pid, "message": "ComfyUI не вернул ни видео, ни изображение"})

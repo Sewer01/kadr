@@ -64,6 +64,32 @@ VOICE_CLASS = "OmniVoiceVoiceDesignTTS"
 VOICE_CLASSES = ("OmniVoiceVoiceDesignTTS", "OmniVoiceVoiceCloneTTS", "OmniVoiceLongformTTS", "OmniVoiceMultiSpeakerTTS")
 VC_CLASS = "ChatterboxVC"
 
+# 3D-модель из одной картинки («Чисто», Trellis 2). Граф лежит в app/graphs3d/trellis.json -
+# это готовый API-граф, он заходит в раздел «Свои workflow» как есть; здесь только то, чего для
+# него не хватает в движке. Посторонний граф и чужие узлы: автор Yuliya1310 (minimax-h3-workspace),
+# граф и пакет прочитаны перед добавлением.
+TD_PACK = {"name": "sofiakholina-s_tools", "repo": "sofiakholina/sofiakholina-s_tools",
+           "commit": "7a3bc7f8acd2f495aac7e27d14fc2a51b703d2e2"}
+# два узла сохранения модели: всё остальное (Trellis2*, ремеш, decimate, smooth, вырезание
+# фона) уже есть в ядре ComfyUI 0.47 - проверено по исходникам тега
+TD_CLASSES = ("SSave3D", "SMeshClay")
+TD_GRAPH = "graphs3d/trellis.json"
+# файлы моделей: папка ядра, имя, размер и ссылка (Hugging Face, те же файлы, что в README
+# пакета 3D-Generation). Всего 7.97 ГБ - раздел «Настройки» качает их по кнопке, а не молча.
+TD_MODELS = (
+    {"role": "td_unet", "folder": "diffusion_models", "file": "trellis_2_int8_convrot.safetensors",
+     "size": 5_253_048_192, "repo": "Comfy-Org/TRELLIS.2", "page": "https://huggingface.co/Comfy-Org/TRELLIS.2"},
+    {"role": "td_clip", "folder": "clip_vision", "file": "dino_v3_L_naf_fp32.safetensors",
+     "size": 1_215_214_176, "repo": "Comfy-Org/Pixal3D", "page": "https://huggingface.co/Comfy-Org/Pixal3D"},
+    {"role": "td_vae", "folder": "vae", "file": "trellis_2_shape_vae_bf16.safetensors",
+     "size": 1_095_844_024, "repo": "Comfy-Org/Pixal3D", "page": "https://huggingface.co/Comfy-Org/Pixal3D"},
+    {"role": "td_bg", "folder": "background_removal", "file": "birefnet.safetensors",
+     "size": 444_473_596, "repo": "Comfy-Org/BiRefNet", "page": "https://huggingface.co/Comfy-Org/BiRefNet"},
+)
+TD_GB = round(sum(m["size"] for m in TD_MODELS) / 1e9, 1)
+# ссылка на файл: HF.format(repo=..., path=папка + "/3D") + "/" + имя (та же подпапка 3D, что у
+# графа); HF определён ниже, поэтому сборкой ссылки занимается вызывающий код
+
 # What each mode needs from custom nodes: checked in a user's own ComfyUI (a new install gets them by itself).
 # `classes` are node names ComfyUI must know; `optional` ones only switch a feature on.
 NODE_CHECKS = [
