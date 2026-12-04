@@ -232,7 +232,6 @@ def build_app(comfy_override=None):
         web.post("/api/generate/action", state.h_generate_action),
         web.get("/api/action/info", state.h_action_info),
         web.post("/api/log", state.h_ui_log),
-        web.post("/api/comfy/update", state.h_comfy_update),
         web.get("/api/cloud", state.h_cloud_get),
         web.post("/api/cloud", state.h_cloud_set),
         web.post("/api/cloud/test", state.h_cloud_test),

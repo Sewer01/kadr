@@ -279,29 +279,11 @@ setTimeout(fitTopBar, 700);   // the pills are built a moment after the page ope
     try { await postJSON('/api/updates/core/rollback', {}); say('Прежняя версия на месте, ComfyUI перезапускается.'); loadStatus(); }
     catch (e) { say('Не удалось вернуть: ' + esc(e.message)); rb.disabled = false; }
   }; }
-  /* Кнопка «штатно» стоит на странице всегда, поэтому и вешается сразу: раньше обработчик
-     появлялся только после «Проверить», и клик по кнопке молча не делал ничего - ни строки в
-     журнале, ни ошибки. */
-  const bat = $('#mdEngBat');
-  if (bat) bat.onclick = () => {
-    if ((window.QUEUE || []).some(j => j.state === 'queued' || j.state === 'running')) { toast('Идёт генерация: дождитесь конца'); return; }
-    confirmBox('Обновить встроенный ComfyUI штатным скриптом?',
-      'Запустим update_comfyui.bat самой сборки. Он обновляет ядро до свежей ветки ComfyUI - '
-      + 'НЕ до версии, с которой программа проверялась (сейчас это ' + (lastCore && lastCore.pinned || 'указанная в программе') + '), '
-      + 'и просит установленный Git. Скачанные модели, ноды и ваши ролики не трогает. ComfyUI на минуту '
-      + 'закроется и поднимется сам. Продолжать?',
-      async () => {
-        bat.disabled = true; say('Обновляем ComfyUI штатным скриптом… это несколько минут');
-        try {
-          const r = await postJSON('/api/comfy/update', {});
-          say((r.ok ? 'Готово: ' + (r.before || '?') + ' -> ' + (r.after || '?')
-                    : 'Скрипт завершился кодом ' + r.code + (r.after ? ' · ядро ' + r.after : ' · ядро перезапущено'))
-              + ' · подробности в журнале программы' + roll(lastCore));
-          loadStatus();
-        } catch (err) { say('Не вышло: ' + esc(err.message) + roll(lastCore)); }
-        bat.disabled = false;
-      }, { ok: 'Обновить', cancel: 'Отмена' });
-  };
+  /* Кнопки «штатный update_comfyui.bat» здесь больше нет: она обновляла ядро до свежей ветки
+     ComfyUI, а не до версии, с которой программа проверялась и закреплёнными нодами, и требовала
+     установленный Git. Надёжный путь один: «Проверить обновление» -> «Обновить до <версии>» -
+     исходники тега, модели и ноды не тронуты, перезаписываемые файлы уходят в резерв, из
+     которого есть откат. */
   b.onclick = async () => {
     b.disabled = true; say('Спрашиваю GitHub…'); toast('Проверяю версию ComfyUI…');
     let c = null;

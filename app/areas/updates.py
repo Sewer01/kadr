@@ -8,7 +8,6 @@ import asyncio
 import catalog
 import engine
 import os
-import subprocess
 import updater
 import updates
 
@@ -44,57 +43,13 @@ class UpdateMixin:
         asyncio.get_running_loop().call_later(3, lambda: os._exit(0))
         return web.json_response({"ok": True})
 
-    async def h_comfy_update(self, _req):
-        """Кнопка «Обновить ComfyUI»: запускает ШТАТНЫЙ update_comfyui.bat встроенной сборки -
-           обычный, не _stable и не _and_python_dependencies: те могут заменить PyTorch на CPU-сборку,
-           после чего ComfyUI уже не запустится с видеокартой."""
-        if self.config.get("engine") != "managed":
-            return web.json_response({"error": "Обновление ComfyUI из программы работает только для встроенного ComfyUI."}, status=400)
-        if self.installer or getattr(self, "comfy_updating", False):
-            return web.json_response({"error": "Сейчас идёт установка или обновление. Дождитесь конца."}, status=409)
-        root = self.comfy_root()
-        bat = root / "update" / "update_comfyui.bat"
-        if not bat.exists():
-            return web.json_response({"error": "Не найден файл update\\update_comfyui.bat во встроенном ComfyUI."}, status=404)
-        self.comfy_updating = True
-        applog("обновление ComfyUI: запускаем штатный скрипт сборки")
-        try:
-            before = None
-            try:
-                before = (await self.system_stats())["system"].get("comfyui_version")
-            except Exception:
-                pass
-            if self.process:
-                await asyncio.to_thread(self.process.stop)
-
-            def run():
-                # аргумент нужен, чтобы .bat пропустил свою «pause» в конце и не ждал нажатия кнопки
-                p = subprocess.run(["cmd", "/c", "update_comfyui.bat", "nopause"], cwd=bat.parent, capture_output=True,
-                                   timeout=1200, creationflags=engine.CREATE_NO_WINDOW, env=engine.local_env(root))
-                return p.returncode, (p.stdout or b"").decode("cp866", "replace") + (p.stderr or b"").decode("cp866", "replace")
-            try:
-                code, out = await asyncio.to_thread(run)
-            except Exception as e:
-                code, out = -1, f"{type(e).__name__}: {e}"
-            self.start_managed()
-            try:
-                await self.wait_comfy()
-            except Exception as e:
-                applog("обновление ComfyUI: после обновления ядро не поднялось - " + str(e)[:120])
-            after = None
-            try:
-                after = (await self.system_stats())["system"].get("comfyui_version")
-            except Exception:
-                pass
-            await self.resolve_models()
-            # хвост вывода в журнал: кнопка обещает «подробности в журнале программы», и раньше
-            # там было только «код 1» - по нему понять, что не хватило Git или сети, было нельзя
-            tail = " · ".join(x.strip() for x in out.strip().splitlines()[-6:] if x.strip())
-            applog(f"обновление ComfyUI: код {code} · было {before} -> стало {after} · {tail[:600]}")
-            return web.json_response({"ok": code == 0, "code": code, "before": before, "after": after,
-                                      "log": out[-3000:].replace("\r", "")})
-        finally:
-            self.comfy_updating = False
+    # ШТАТНЫЙ update_comfyui.bat из программы убран намеренно (были handler h_comfy_update и
+    # POST /api/comfy/update). Причина короткая: скрипт сборки тянет свежую ветку ComfyUI и
+    # просит установленный Git, то есть уводит ядро на версию, которую программа со своими
+    # закреплёнными нодами не проверяла, - и резерва при этом не было никакого. Надёжный путь
+    # один: h_updates_core ниже - исходники тега проверенной версии, модели и custom_nodes не
+    # тронуты, а перезаписываемые файлы уходят в резерв в папке данных, откуда их возвращает
+    # h_updates_core_rollback.
 
     # ---------- updates of the engine and of the node packs ----------
 

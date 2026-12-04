@@ -456,11 +456,6 @@
    "state.h_ui_log"
   ],
   [
-   "post",
-   "/api/comfy/update",
-   "state.h_comfy_update"
-  ],
-  [
    "get",
    "/api/cloud",
    "state.h_cloud_get"
@@ -876,7 +871,6 @@
   "h_cloud_set",
   "h_cloud_test",
   "h_comfy_free",
-  "h_comfy_update",
   "h_core_log",
   "h_engine_start",
   "h_events",
