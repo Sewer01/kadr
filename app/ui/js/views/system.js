@@ -90,18 +90,21 @@ export function setEngine(on) {
   const SHORT = { video: 'Видео', lipsync: 'Клип', refs: 'Видеостудия', actor: 'Актёр', swap: 'Замена', voicelab: 'Озвучка',
     reflab: 'Референсы', imgedit: 'Редактирование',
     long: 'Киностудия', actionsc: 'Экшн фильм', action: 'Экшн-видео',
-    krea: 'Изображение по тексту', qwen: 'Изображения', upfile: 'Апскейлинг' };
+    krea: 'Изображение по тексту', qwen: 'Изображения', upfile: 'Апскейлинг',
+    td: '3D', icon: '2D анимация' };
   // what a button really opens, said in one line: the bar is short by design, the tooltip is not
   const TIP = { video: 'Видео из картинки', lipsync: 'Музыкальный клип', voicelab: 'Голос по описанию, клон по образцу, диалог', refs: 'Видео по референсам',
     reflab: 'Листы референсов персонажа, предмета и места из одного ролика',
     imgedit: 'Выбор варианта правки готового изображения: по описанию, лист персонажа, раскадровка',
     actor: 'Актёрская игра', swap: 'Замена персонажа', long: 'Фильм по сценам',
     actionsc: 'Динамичное видео по сценам', action: 'Динамичное видео',
-    krea: 'Изображение по тексту', qwen: 'Изображения', upfile: 'Апскейлинг' };
+    krea: 'Изображение по тексту', qwen: 'Изображения', upfile: 'Апскейлинг',
+    td: 'Картинка -> 3D-модель (Trellis 2): файл glb, obj или fbx',
+    icon: 'Живой значок из картинки: режим пока показывает, что для него установлено' };
   // the order a person works in: the picture, then the references, then the studios, then the clip
   // and the actor; pictures and the retouching stay in their own groups, the separators as they were
   const GROUPS = [['video', 'refs', 'long', 'action', 'actionsc', 'clipsc', 'lipsync', 'actor', 'swap'],
-                  ['reflab'], ['krea', 'imgedit', 'qwen'], ['voicelab'], ['upfile']];
+                  ['reflab'], ['krea', 'imgedit', 'qwen'], ['voicelab'], ['td', 'icon'], ['upfile']];
   const tabs = document.createElement('div'); tabs.className = 'mb-tabs'; bar.appendChild(tabs);
   function paint() {
     const cur = ($('.view.active')?.id || '').replace('view-', '');
