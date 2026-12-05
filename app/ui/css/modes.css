@@ -671,21 +671,28 @@
 .mk-need-in{display:grid;gap:8px;min-width:0}
 .mk-need b{font-size:13px}
 .mk-need-acts{display:flex;gap:8px;flex-wrap:wrap}
-/* Одна настройка - одна строка: подпись слева, контрол справа, пояснение - в подсказке подписи.
-   Столбиком «подпись / контрол / пояснение» список выглядел раздутым. */
-.mk-cell{display:flex;align-items:center;gap:12px;min-width:0;margin:0 0 9px}
-.mk-cell.mk-wide{align-items:flex-start}
-.mk-l{flex:0 0 168px;min-width:0;font-size:13px;display:flex;gap:7px;flex-wrap:wrap;cursor:help}
-.mk-l span{color:var(--dim);font-variant-numeric:tabular-nums}
-.mk-c{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;flex:1 1 auto}
-.mk-cell>.chips,.mk-cell>.path,.mk-cell>input,.mk-cell>textarea{flex:1 1 auto;min-width:0}
+/* Настройка живёт общим стилем программы: подпись, выбор, пояснение под ним (.row-l, .seg,
+   .hint). В одну строку встаёт только то, что не объясняет ничего: подпись и две кнопки,
+   как «В этой сцене: поёт / танцует» - для двух кнопок три этажа и есть раздувание. */
+.mk-cell{min-width:0;margin:0 0 12px}
+.mk-cell.mk-in{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 9px}
+.mk-cell.mk-in .mk-l{font-size:12.5px;color:var(--muted);font-weight:600}
+.mk-cell.mk-wide .mk-c{align-items:flex-start}
+.mk-l{min-width:0;font-size:13px;display:flex;gap:7px;flex-wrap:wrap}
+.mk-l span,.mk-cell.mk-in .mk-l span{color:var(--dim);font-variant-numeric:tabular-nums}
+.mk-c{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.mk-cell:not(.mk-in)>.chips,.mk-cell:not(.mk-in)>.seg,.mk-cell:not(.mk-in)>.path,
+.mk-cell:not(.mk-in)>textarea{margin-top:7px}
 .mk-cell .path{max-width:430px}
 .mk-c input[type=number]{width:150px}
 .mk-c input[type=range]{flex:1 1 150px;max-width:280px}
-.mk-cell textarea{min-height:66px}
+.mk-cell textarea{min-height:66px;width:100%}
 /* два числа подряд - в один ряд: «Граней в итоговой модели» и «Сглаживание рёбер» */
 .mk-pair{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
-.mk-pair .mk-l{flex-basis:132px}
+/* выбор «что сохраняем» - полоса режима вверху страницы, как «Киностудия / Экшн фильм» */
+.mk-out{margin:0 0 10px}
+.mk-out[hidden]{display:none}      /* .seg задаёт display:grid, one должен уметь и прятаться */
+.mk-out button small{display:block}
 .mk-drop{display:grid;place-items:center;gap:6px;min-height:190px;margin:0 0 10px;padding:16px;
   border:2px dashed var(--line-2);border-radius:16px;text-align:center;transition:border-color .15s}
 .mk-drop img,.mk-drop video{max-width:100%;max-height:340px;border-radius:12px}

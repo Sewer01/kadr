@@ -55,6 +55,14 @@ const row = (ok, text, src) => {
 const nodeSrc = n => n.own ? 'узел самой программы, ставится кнопкой ниже'
   : (n.src ? `ставится пакетом <a href="${esc(n.src.url)}" target="_blank" rel="noreferrer">${esc(n.src.title)}</a>`
     : (n.core ? 'есть в ядре ComfyUI - нужна свежая версия ядра' : 'неизвестно откуда'));
+/* Разметку пишем, только когда она правда изменилась. Фоновая перепроверка готовности
+   приходит через полсекунды после того, как человек вернулся в окно, и успевала выбросить
+   кнопку из-под курсора до mouseup - нажатие терялось («кнопки не реагируют»). */
+const setHtml = (box, html) => {
+  if (!box || box.innerHTML === html) return false;
+  box.innerHTML = html;
+  return true;
+};
 
 const MK = {};    // kind -> что сейчас ставится (строка под списком)
 let MK_KIND = null;
@@ -62,7 +70,7 @@ let MK_KIND = null;
 function paintState(kind, s) {
   const p = PAGE[kind], box = $('#' + p.view + '-need');
   if (!box) return;
-  if (!s || s.error) { box.innerHTML = `<div class="hint">${esc((s && s.error) || 'сервер не ответил')}</div>`; return; }
+  if (!s || s.error) { setHtml(box, `<div class="hint">${esc((s && s.error) || 'сервер не ответил')}</div>`); return; }
   paintModes(kind, s);
   const missModels = (s.models || []).filter(m => !m.have), missNodes = (s.nodes || []).filter(n => !n.have);
   /* файлы второго режима (те же, что у «Референсов») - тоже часть готовности: сказать
@@ -93,7 +101,7 @@ function paintState(kind, s) {
      не убираемое окно с информацией - одно замечание, что можно делать или чего не хватает,
      кнопки, откуда это взять, и полный список проверки под своей строкой. */
   box.className = 'note mk-need' + (ready ? '' : ' warn');
-  box.innerHTML = `<div class="mk-need-in">
+  setHtml(box, `<div class="mk-need-in">
       <b>${ready ? `Всё на месте - можно делать ${kind === 'td' ? 'модель' : 'значок'}.` : esc(miss)}</b>
       ${s.note ? `<div class="hint">${esc(s.note)}</div>` : ''}
       ${missNodes.length && packs ? `<div class="hint">нужны пакеты узлов: ${packs}</div>` : ''}
@@ -108,7 +116,7 @@ function paintState(kind, s) {
       <div class="hint" id="${p.view}-mkline" hidden${busy ? '' : ' style="display:none"'}>${busy ? 'Ставим узлы: ' + esc(MK[kind] || '') + '…' : ''}</div>
       <details><summary>Что именно проверяли: ${nodesNum} ${plu(nodesNum, ['узел', 'узла', 'узлов'])}, `
         + `${filesNum} ${plu(filesNum, ['файл', 'файла', 'файлов'])}</summary><div class="mk-list">${list}</div></details>
-    </div>`;
+    </div>`);
   const tomod = $('#' + p.view + '-tomod');
   if (tomod) tomod.onclick = () => goTo('models');
   const again = $('#' + p.view + '-need-refresh');
@@ -136,9 +144,8 @@ function paintModes(kind, s) {
   const p = PAGE[kind], box = $('#' + p.view + '-modes');
   if (!box) return;
   const modes = s.modes || [];
-  box.innerHTML = modes.map(m => `<button type="button" class="chip${m.key === s.mode ? ' on' : ''}
-      data-mode="${esc(m.key)}" title="${esc(m.what)} · плюс: ${esc(m.pros)} · минус: ${esc(m.cons)}">${esc(m.title)}</button>`).join('');
-  box.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => setMode(kind, b.dataset.mode); });
+  setHtml(box, modes.map(m => `<button type="button"${m.key === s.mode ? ' class="on"' : ''}
+      data-mode="${esc(m.key)}" title="${esc(m.what)} · плюс: ${esc(m.pros)} · минус: ${esc(m.cons)}">${esc(m.title)}</button>`).join(''));
   const cur = modes.find(m => m.key === s.mode);
   const note = $('#' + p.view + '-mode-note');
   if (note) {
@@ -172,9 +179,8 @@ function paintOuts(kind, s) {
   if (!box) return;
   const outs = s.outs || [];
   box.hidden = !outs.length;
-  box.innerHTML = outs.map(o => `<button type="button" class="chip${o.key === (s.out || 'icons') ? ' on' : ''}
-      data-out="${esc(o.key)}" title="${esc(o.what)}">${esc(o.title)}</button>`).join('');
-  box.querySelectorAll('[data-out]').forEach(b => { b.onclick = () => setOut(kind, b.dataset.out); });
+  setHtml(box, outs.map(o => `<button type="button"${o.key === (s.out || 'icons') ? ' class="on"' : ''}
+      data-out="${esc(o.key)}" title="${esc(o.what)}">${esc(o.title)}</button>`).join(''));
   const cur = outs.find(o => o.key === (s.out || 'icons'));
   const note = $('#' + p.view + '-out-note');
   if (note) { note.textContent = cur ? cur.what : ''; note.hidden = !cur; }
@@ -208,14 +214,16 @@ window.mkOnEvent = m => {
   if (el) { el.hidden = false; el.style.display = ''; el.textContent = 'Ставим узлы: ' + MK[kind] + '…'; }
 };
 
-async function refresh(kind) {
+async function refresh(kind, quiet) {
   const box = $('#' + PAGE[kind].view + '-need');
-  if (box && !state[kind]) box.innerHTML = '<div class="hint">Проверяю, что установлено…</div>';
+  if (box && !state[kind] && !quiet) setHtml(box, '<div class="hint">Проверяю, что установлено…</div>');
   let s = {};
   const q = '/api/maker/state?kind=' + kind + (MODE[kind] ? '&mode=' + encodeURIComponent(MODE[kind]) : '')
     + (kind === 'icon' ? '&out=' + encodeURIComponent(OUTK[kind]) : '');
   try { s = await (await fetch(q, { cache: 'no-store' })).json(); }
   catch (e) { s = { error: 'Сервер не ответил: ' + e.message }; }
+  /* перепроверка в фоне: ничего не изменилось - ничего не переклеиваем (см. setHtml) */
+  if (quiet && state[kind] && JSON.stringify(state[kind]) === JSON.stringify(s)) { lastCheck = Date.now(); return; }
   state[kind] = s;
   lastCheck = Date.now();
   paintState(kind, s);
@@ -432,80 +440,95 @@ const motionBox = kind => `<div id="${kind}-motion" hidden>
 
 /* Настройки приходят с сервера (areas/model3d.py FIELDS): подпись, узел графа и текущее
    значение из одного места, поэтому новое поле сразу появляется в обоих режимах. */
-/* Кнопки выборов - плашками в один ряд, как «Формат» в остальных режимах: они занимали
-   столько, сколько в них слов, а не всю ширину колонки («две двери», на которые жаловался
-   человек), и не растягивались пояснением внутри кнопки. */
 /* Кнопка выбора показывает главное слово варианта («384 px - быстрее» -> «384 px»,
-   «Быстрее: 15 / 10 / 3 шага» -> «Быстрее»), а весь текст варианта остаётся в подсказке:
-   кнопка с пояснением внутри растягивала ряд вдвое, и человек спросил «зачем раздувать». */
-const chipOf = label => {
+   «Быстрее: 15 / 10 / 3 шага» -> «Быстрее»): кнопка с пояснением внутри растягивала ряд
+   вдвое. Пояснение варианта остаётся подписью под кнопкой, как в «Качестве» других режимов. */
+const headOf = label => {
   const s = String(label || '');
-  let m = /^(.{2,26}?)\s*\(([^)]{2,})\)$/.exec(s);          // «Как у картинки (до 768 px)»
-  if (m) return m[1].trim();
-  m = /^(.{2,26}?)\s+[-–—]\s+(.{2,40})$/.exec(s);           // «384 px - быстрее»
-  if (m) return m[1].trim();
-  m = /^(.{2,30}?):\s*(.{2,44})$/.exec(s);                  // «Быстрее: 15 / 10 / 3 шага»
-  if (m) return m[1].trim();
+  const m = [/^(.{2,26}?)\s*\(([^)]{2,})\)$/, /^(.{2,26}?)\s+[-–—]\s+(.{2,40})$/, /^(.{2,30}?):\s*(.{2,44})$/];
+  for (const re of m) { const g = re.exec(s); if (g) return g[1].trim(); }
   return s;
 };
+const tailOf = label => {
+  const s = String(label || '');
+  const m = [/^(.{2,26}?)\s*\(([^)]{2,})\)$/, /^(.{2,26}?)\s+[-–—]\s+(.{2,40})$/, /^(.{2,30}?):\s*(.{2,44})$/];
+  for (const re of m) { const g = re.exec(s); if (g) return g[2].trim(); }
+  return '';
+};
 
-/* Все варианты - плашками в один ряд, как «Формат» в остальных режимах: кнопка занимает
-   столько, сколько в ней слов, а не всю ширину колонки. Ряд сам переносится, если вариантов
-   много. */
-const pickHtml = (f, opts, cur) => `<div class="chips" data-k="${f.k}" data-t="${f.t}">` +
-  opts.map(o => `<button type="button" class="chip${String(o.v) === String(cur) ? ' on' : ''}
-      data-v="${esc(String(o.v))}" data-lab="${esc(chipOf(o.label))}" title="${esc(o.label)}">${esc(chipOf(o.label))}</button>`).join('') +
-  '</div>';
+/* Варианты выбора: короткие - плашками в один ряд; с пояснением - общий «сегмент» с подписью
+   внизу, как «Качество», «Ускорение» и «Seed» во всех режимах. flat = плашки принудительно
+   (для строки, где подпись стоит рядом с кнопками). */
+const pickHtml = (f, opts, cur, flat) => {
+  const parts = opts.map(o => [headOf(o.label), tailOf(o.label)]);
+  const chips = flat || (opts.length <= 6 && parts.every(p => !p[1] && p[0].length <= 14));
+  const btn = (o, i) => {
+    const t = parts[i][0], s = parts[i][1], on = String(o.v) === String(cur);
+    const cls = chips ? ('chip' + (on ? ' on' : '')) : (on ? 'on' : '');
+    return `<button type="button"${cls ? ` class="${cls}"` : ''} data-v="${esc(String(o.v))}"
+      data-lab="${esc(t)}" title="${esc(o.label)}">${esc(t)}${s && !chips ? `<small>${esc(s)}</small>` : ''}</button>`;
+  };
+  return chips ? `<div class="chips" data-k="${f.k}" data-t="${f.t}">${opts.map(btn).join('')}</div>`
+    : `<div class="seg" data-k="${f.k}" data-t="${f.t}" style="grid-template-columns:repeat(auto-fit,minmax(126px,1fr))">${opts.map(btn).join('')}</div>`;
+};
 
-/* Одна настройка - одна строка: подпись слева, выбор справа, пояснение - в подсказке подписи.
-   Раньше каждая настройка занимала три этажа (подпись, контрол, пояснение), и список снова
-   выглядел раздутым. "pair" означает, что настройку можно ставить в одну строку с соседкой
-   такого же вида: «Граней в итоговой модели» и «Сглаживание рёбер». */
+/* Как выглядит настройка. Общий стиль программы: подпись, выбор, пояснение под ним. В одну
+   строку встаёт только выбор из двух кнопок, который ничего не объясняет, - «В этой сцене:
+   поёт / танцует». В прошлый раз в одну строку ушли все настройки разом, и раздел перестал
+   быть похож на остальные; pair - два числа можно ставить в один ряд. */
 const fieldHtml = f => {
   const v = f.value, hint = f.hint || '';
-  const head = (at) => `<div class="mk-l"${hint ? ` title="${esc(hint)}"` : ''}>${esc(f.label)}` +
-    (at === undefined || at === '' ? '' : `<span data-for="${f.k}">${esc(at)}</span>`) + '</div>';
-  const cell = (inner, at) => ({pair: false, html: `<div class="mk-cell" data-row="${f.k}">${head(at)}${inner}</div>`});
-  if (f.t === 'rand')
-    return cell(pickHtml(f, [{v: '1', label: 'Новый каждый раз'}, {v: '0', label: 'Тот же номер'}], v ? '1' : '0'),
-                hint ? '' : '');
-  if (f.t === 'bool')
-    return cell(pickHtml(f, [{v: '1', label: 'Да'}, {v: '0', label: 'Нет'}], v ? '1' : '0'));
-  if (f.t === 'sel' || f.t === 'preset') return cell(pickHtml(f, f.opts || [], v));
+  const lab = at => `<div class="row-l">${esc(f.label)}<span data-for="${f.k}">${esc(at || '')}</span></div>`;
+  const block = (inner, at, note, pair) => {
+    const h = note === undefined ? hint : note;
+    return {pair: !!pair, html: `<div class="mk-cell" data-row="${f.k}">${lab(at)}${inner}`
+      + (h ? `<div class="hint">${esc(h)}</div>` : '') + '</div>'};
+  };
+  const inline = inner => ({pair: false,
+    html: `<div class="mk-cell mk-in" data-row="${f.k}"><span class="mk-l">${esc(f.label)}</span>${inner}</div>`});
+  /* две кнопки без пояснения - в одну строку; с пояснением - общим блоком */
+  const pair2 = (opts, cur, at) => (hint ? block(pickHtml(f, opts, cur), at) : inline(pickHtml(f, opts, cur, true)));
+
+  if (f.t === 'rand') {
+    const o = [{v: '1', label: 'Новый каждый раз'}, {v: '0', label: 'Тот же номер'}];
+    return block(pickHtml(f, o, v ? '1' : '0'), v ? 'Новый каждый раз' : 'Тот же номер',
+                 hint || 'тогда номер варианта не используется');
+  }
+  if (f.t === 'bool') return pair2([{v: '1', label: 'Да'}, {v: '0', label: 'Нет'}], v ? '1' : '0', v ? 'Да' : 'Нет');
+  if (f.t === 'sel' || f.t === 'preset') {
+    const opts = f.opts || [];
+    const at = headOf((opts.find(o => String(o.v) === String(v)) || {}).label);
+    return (!hint && opts.length === 2) ? pair2(opts, v, at) : block(pickHtml(f, opts, v), at);
+  }
   /* «кто в кадре и что делает» обычно живёт в общем окне «Сценарий»; это поле остаётся запасным
      на случай, если то окно не построилось, - текст и тогда должен редактироваться */
-  if (f.t === 'subject') return {pair: false, html: `<div class="mk-cell mk-wide" data-row="${f.k}">${head()}
-      <textarea id="mk-${f.k}" data-k="${f.k}" data-t="subject" rows="3"
-        placeholder="кто в кадре и что делает, чем заканчивается движение">${esc(v || '')}</textarea></div>`};
-  /* папку берут кнопкой: в Windows это обычное окно выбора папки. Пустое поле - обычная папка
-     программы; кнопка «Обычная» появляется, как только человек выбрал свою */
+  if (f.t === 'subject') return block(`<textarea id="mk-${f.k}" data-k="${f.k}" data-t="subject" rows="3"
+      placeholder="кто в кадре и что делает, чем заканчивается движение">${esc(v || '')}</textarea>`, '');
+  /* папку человек берёт кнопкой: в Windows это обычное окно выбора папки. Пустое поле - обычная
+     папка программы; кнопка «Обычная» появляется, как только выбрали свою */
   if (f.t === 'folder') {
     const cur = String(v || ''), def = String(f.def || '');
-    return {pair: false, html: `<div class="mk-cell mk-wide" data-row="${f.k}" data-def="${esc(def)}">${head()}
-        <div class="mk-c"><div class="path on"><input id="mk-${f.k}" data-k="${f.k}" data-t="text"
-            value="${esc(cur)}" spellcheck="false" placeholder="обычная папка программы"></div>
-          <button type="button" class="btn mini" data-pick="mk-${f.k}" data-start="${esc(f.start || '')}"
-            data-under="${esc(f.under || '')}"
-            title="${esc(f.under ? 'папка внутри папки вывода ComfyUI' : 'любая папка на вашем диске')}">Выбрать…</button>
-          <button type="button" class="btn mini" data-reset="mk-${f.k}" data-def="${esc(def)}"
-            ${cur === def ? 'hidden' : ''}>Обычная</button></div></div>`};
+    return block(`<div class="mk-c"><div class="path on"><input id="mk-${f.k}" data-k="${f.k}" data-t="text"
+          value="${esc(cur)}" spellcheck="false" placeholder="обычная папка программы"></div>
+        <button type="button" class="btn mini" data-pick="mk-${f.k}" data-start="${esc(f.start || '')}"
+          data-under="${esc(f.under || '')}"
+          title="${esc(f.under ? 'папка внутри папки вывода ComfyUI' : 'любая папка на вашем диске')}">Выбрать…</button>
+        <button type="button" class="btn mini" data-reset="mk-${f.k}" data-def="${esc(def)}"
+          ${cur === def ? 'hidden' : ''}>Обычная</button></div>`, '', hint);
   }
-  if (f.t === 'text') return {pair: false, html: `<div class="mk-cell mk-wide" data-row="${f.k}">${head()}
-      <div class="path on"><input id="mk-${f.k}" data-k="${f.k}" data-t="text" value="${esc(v || '')}" spellcheck="false"></div></div>`};
+  if (f.t === 'text') return block(`<div class="path on"><input id="mk-${f.k}" data-k="${f.k}" data-t="text"
+      value="${esc(v || '')}" spellcheck="false"></div>`, '');
   const lo = f.min, hi = f.max;
   if (lo !== null && lo !== undefined && hi !== null && hi !== undefined && hi - lo <= 60) {
-    /* число с известными границами - ползунок, как «Длительность»: тут важна середина (ноль),
-       минус - съесть край, плюс - вернуть; границы и смысл - в подсказке подписи */
+    /* число с известными границами - ползунок, как «Длительность»: границы и смысл - в пояснении */
     const n = Number(v) || 0;
-    return {pair: true, html: `<div class="mk-cell" data-row="${f.k}">${head(n)}
-        <div class="mk-c"><input type="range" id="mk-${f.k}" data-k="${f.k}" data-t="int"
-          min="${lo}" max="${hi}" step="${f.step || 1}" value="${n}"></div></div>`};
+    return block(`<div class="mk-c"><input type="range" id="mk-${f.k}" data-k="${f.k}" data-t="int"
+        min="${lo}" max="${hi}" step="${f.step || 1}" value="${n}"></div>`, n, hint, true);
   }
-  return {pair: true, html: `<div class="mk-cell" data-row="${f.k}">${head()}
-      <div class="mk-c"><div class="path on"><input type="number" id="mk-${f.k}" data-k="${f.k}" data-t="int"
-        inputmode="numeric" value="${v === null || v === undefined ? '' : v}"
-        min="${lo === null || lo === undefined ? '' : lo}" max="${hi === null || hi === undefined ? '' : hi}"
-        step="${f.step || 1}"></div></div></div>`};
+  return block(`<div class="path on"><input type="number" id="mk-${f.k}" data-k="${f.k}" data-t="int"
+      inputmode="numeric" value="${v === null || v === undefined ? '' : v}"
+      min="${lo === null || lo === undefined ? '' : lo}" max="${hi === null || hi === undefined ? '' : hi}"
+      step="${f.step || 1}"></div>`, '', hint, true);
 };
 
 /* Значение поля из графа кладём в «Промт» только пока там наш же текст: как только человек
@@ -553,20 +576,22 @@ const fieldsBox = (kind, group) => $('#' + PAGE[kind].view + '-fields' + (group 
    получается файл) - человек просил разделить их логически. */
 const fillFields = (kind, box, fs) => {
   if (!box) return;
-  if (!fs.length) { box.innerHTML = '<div class="hint">Эти настройки программа берёт из графа сама.</div>'; return; }
+  if (!fs.length) { setHtml(box, '<div class="hint">Эти настройки программа берёт из графа сама.</div>'); return; }
   const cells = fs.map(fieldHtml), rows = [];
   for (let i = 0; i < cells.length; i++) {
     if (cells[i].pair && cells[i + 1] && cells[i + 1].pair) {
       rows.push(`<div class="mk-pair">${cells[i].html}${cells[i + 1].html}</div>`); i++;
     } else rows.push(cells[i].html);
   }
-  box.innerHTML = rows.join('');
-  const shown = () => {
+  function shown() {
     /* «новый вариант каждый раз» делает номер варианта бессмысленным - убираем его вовсе,
        а не глушим: серое поле посреди списка выглядит как сломанное */
     const rand = box.querySelector('[data-k="rand"]'), seed = box.querySelector('[data-row="seed"]');
     if (rand && seed) seed.hidden = (rand.querySelector('.on') || {}).dataset?.v === '1';
-  };
+  }
+  /* Разметка та же - значит кнопки те же: только прячем номер варианта и выходим. Переклейка
+    посреди нажатия выбивает кнопку из-под курсора, и нажатие теряется. */
+  if (!setHtml(box, rows.join(''))) { shown(); return; }
   box.onclick = e => {
     const b = e.target.closest('[data-k] button[data-v]');
     if (b) {
@@ -768,17 +793,16 @@ const card = kind => {
   const p = PAGE[kind], icon = kind === 'icon';
   return `<div class="head"><div><h1>${p.title}</h1><p>${p.how}</p></div>
       <div class="mode-pill"><i></i><span id="${p.view}-pill">…</span></div></div>
+    ${icon ? `<div class="seg mk-out" id="${p.view}-outs" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"></div>
+      <div class="hint" id="${p.view}-out-note" hidden></div>` : ''}
     <div class="note mk-need" id="${p.view}-need"><div class="hint">Проверяю, что установлено…</div></div>
     <div class="grid">
       <div class="col">
         <div class="card"><div class="card-h"><h3><span class="n">1</span>Режим</h3>
           <span class="hint">${icon ? 'откуда движение и что сохраняем' : 'какая модель строит сетку'}</span></div>
-          <div class="mk-cell"><div class="mk-l">${icon ? 'Откуда движение' : 'Какая модель'}</div>
-            <div class="chips" id="${p.view}-modes"></div></div>
-          ${icon ? `<div class="mk-cell"><div class="mk-l">Что сохранять</div>
-            <div class="chips" id="${p.view}-outs"></div></div>` : ''}
-          <div class="hint" id="${p.view}-mode-note" hidden></div>
-          ${icon ? '<div class="hint" id="' + p.view + '-out-note" hidden></div>' : ''}</div>
+          <div class="row"><div class="row-l">${icon ? 'Откуда движение' : 'Какая модель'}</div>
+            <div class="seg" id="${p.view}-modes" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"></div></div>
+          <div class="hint" id="${p.view}-mode-note" hidden></div></div>
         <div class="card"><div class="card-h"><h3><span class="n">2</span>Картинка героя${icon ? ' и ролик' : ''}</h3>
           <span class="hint">миниатюра появляется сразу</span></div>
           ${tdDropBox(p.view)}
@@ -830,13 +854,25 @@ if (scHost && !scHost.dataset.scenario) {
   });
 }
 
-for (const kind of Object.keys(PAGE)) { wire(kind); refresh(kind); loadGallery(kind); }
+for (const kind of Object.keys(PAGE)) {
+  const host = $('#' + PAGE[kind].view);
+  if (host && !host.dataset.mkpick) {
+    host.dataset.mkpick = '1';
+    host.addEventListener('click', e => {
+      const m = e.target.closest('[data-mode]');
+      if (m) { setMode(kind, m.dataset.mode); return; }
+      const o = e.target.closest('[data-out]');
+      if (o) setOut(kind, o.dataset.out);
+    });
+  }
+  wire(kind); refresh(kind); loadGallery(kind);
+}
 
 /* Готовность протухает: файлы качаются в «Настройках», человек возвращается на «3D» - а блок
    всё ещё краснеет файлами, которые лежат на диске уже полчаса (так и случилось на самом
    деле). Заново проверяем: когда что-то докачалось, когда вернулись в окно программы и когда
    открыли страницу. Зовёт это models.js по window.tdReadyCheck по конце скачивания. */
-window.tdReadyCheck = () => { for (const k of Object.keys(PAGE)) { state[k] = null; refresh(k); } };
+window.tdReadyCheck = () => { for (const k of Object.keys(PAGE)) refresh(k, true); };
 const recheck = () => { if (Date.now() - lastCheck > 15000) window.tdReadyCheck(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) recheck(); });
 window.addEventListener('focus', recheck);
