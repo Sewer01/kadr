@@ -2030,17 +2030,60 @@ export function makeRefMode(cfg) {
       while (sc.length > 1 && sum() - sc[sc.length - 1].sec >= W) sc.pop();
       return sc;
     };
+    /* Куски между маркерами. Красная линия - это начало сцены, и правка длины сцены его
+       не сдвигает: секунды перекладываются внутри своего куска. Кусок, который программа
+       разбила сама (дальше 25 с модель в сцену не смотрит), правится руками как обычные
+       сцены - просто все они держат длину куска. Маркеров нет - весь клип один кусок,
+       и правится всё. */
+    const scSec = i => +(($('input[type=range]', $$('.sc', root)[i]) || {}).value) || 0;
+    const scSecs = () => $$('.sc', root).map(c => +($('input[type=range]', c) || {}).value || 0);
+    /* Расложить total секунд по сценам одного куска: пропорционально тому, что было,
+       с пределами сцены (3 с снизу, 15 с, или 25 с со своим флагом). Остаток, который
+       некуда положить, возвращается числом секунд - о нём говорится прямо. */
+    const pieceFit = (idxs, total) => {
+      const cards = $$('.sc', root);
+      const rgs = idxs.map(i => $('input[type=range]', cards[i]));
+      if (!rgs.length || rgs.some(r => !r)) return 0;
+      const caps = idxs.map(i => window.sceneCap(cards[i]) || SCENE_MAX);
+      const cur = idxs.map(scSec), sum = cur.reduce((a, b) => a + b, 0) || rgs.length;
+      const T = Math.max(3 * rgs.length, Math.round(total));
+      const v = rgs.map((r, k) => Math.max(3, Math.min(caps[k], Math.round(cur[k] * T / sum))));
+      let diff = T - v.reduce((a, b) => a + b, 0);
+      for (let g = 0; g < 800 && diff; g++) {   // по секунде за разом, от самой короткой
+        const ord = v.map((x, k) => k).sort((a, b) => diff > 0 ? v[a] - v[b] : v[b] - v[a]);
+        let moved = false;
+        for (const k of ord) {
+          if (diff > 0 && v[k] < caps[k]) { v[k]++; diff--; moved = true; }
+          else if (diff < 0 && v[k] > 3) { v[k]--; diff++; moved = true; }
+          if (!diff) break;
+        }
+        if (!moved) break;   // все сцены куска упёрлись в свой предел
+      }
+      rgs.forEach((r, k) => { r.value = String(v[k]); });
+      return Math.abs(diff);
+    };
     /* «Сохранить общее время клипа»: правка одной сцены не меняет длины клипа - разница
-       перетекает в сцены, идущие следом. Уперлась в свой предел (15 с, или 25 с с флагом
-       «25 с») - секунды идут дальше по порядку; если и последние не берут, остаток
+       перетекает в сцены своего куска. Сначала идут сцены после этой, потом - до неё
+       (дальше начала куска не уйти: там маркер). Уперлась в свой предел (15 с, или 25 с
+       с флагом «25 с») - секунды идут дальше по порядку; если и они не берут, остаток
        показывается честно. Порядок сцен и их тексты не меняются. */
     const cascadeFrom = idx => {
-      const cards = $$('.sc', root), rgs = cards.map(cc => $('input[type=range]', cc)).filter(Boolean);
-      if (idx < 0 || rgs.length < 2 || !root._clipSec) return;
+      const cards = $$('.sc', root), rgs = cards.map(cc => $('input[type=range]', cc));
+      if (idx < 0 || cards.length < 2 || !root._clipSec || rgs.some(r => !r)) return;
       const now = rgs.reduce((q, r) => q + (+r.value || 0), 0);
       let need = Math.round(now - root._clipSec);   // > 0: правка добавила секунд - следующие отдают; < 0: принимают
       if (!need) return;
-      for (let i = idx + 1; i < rgs.length && need !== 0; i++) {
+      const secs = scSecs(), old = secs.slice();
+      /* Кусок ищется по Секундам ДО правки: правка сдвинула границу своей сцены, и
+         искать линию по уже сдвинутым секундам значило бы «потерять» маркер и залезть
+         в чужой кусок - начало сцены на линии тогда уехало бы. */
+      old[idx] = Math.max(0, old[idx] - need);
+      const grp = pieceRanges(old).find(p => idx >= p.from && idx <= p.to) || { from: 0, to: cards.length - 1 };
+      const order = [];
+      for (let i = idx + 1; i <= grp.to; i++) order.push(i);
+      for (let i = idx - 1; i >= grp.from; i--) order.push(i);
+      for (const i of order) {
+        if (!need) break;
         const cc = cards[i], r = rgs[i], v = +r.value || 0;
         if (need > 0) {
           const take = Math.min(need, Math.max(0, v - 3));
@@ -2053,6 +2096,70 @@ export function makeRefMode(cfg) {
       }
       root._cascadeMoved = true;
       root._cascadeLeft = Math.abs(need);
+      root._cascadeMarked = (root._clMarks || []).length > 0;
+    };
+    /* Куски как их видит страница: сцены, собранные между маркерами. Маркер считается
+       стоящим на границе, если он на ней стоит (в пределах 1,5 с - линия тянется
+       рукой). Маркеров нет - один кусок на весь клип, и правится всё.
+       Возвращает [{ from, to }] - индексы первой и последней сцены куска. */
+    const boundarySecs = secs => {
+      const bnd = []; let acc = 0;
+      secs.forEach((v, i) => { if (i < secs.length - 1) { acc += v; bnd.push(acc); } });
+      return bnd;
+    };
+    const pieceRanges = secs => {
+      const cards = $$('.sc', root);
+      if (cards.length < 2) return [{ from: 0, to: Math.max(0, cards.length - 1) }];
+      const cuts = markerCuts(secs);
+      if (!cuts.length) return [{ from: 0, to: cards.length - 1 }];
+      const edges = [0].concat(cuts.map(k => k + 1)).concat([cards.length]);
+      const out = [];
+      for (let p = 0; p < edges.length - 1; p++) if (edges[p + 1] > edges[p]) out.push({ from: edges[p], to: edges[p + 1] - 1 });
+      return out.length ? out : [{ from: 0, to: cards.length - 1 }];
+    };
+    /* Индексы границ сцен, на которых стоят линии (граница k - это после сцены k;
+       секунды сцен - секунды трека, «Начать с» в них не входит). */
+    const markerCuts = secs => anchorPairs(secs).map(o => o.k).sort((a, b) => a - b);
+    const anchorPairs = secs => {
+      const marks = (root._clMarks || []).slice().sort((a, b) => a - b);
+      if (!marks.length) return [];
+      const bnd = boundarySecs(secs);
+      const out = [];
+      marks.forEach((m, j) => {
+        let best = -1, bd = 1.5;
+        bnd.forEach((b, k) => { const dd = Math.abs(b - m); if (dd < bd) { bd = dd; best = k; } });
+        if (best >= 0 && !out.some(o => o.k === best)) out.push({ j, k: best });
+      });
+      return out.sort((a, b) => a.k - b.k);
+    };
+    /* Снимок привязки: берётся в тот миг, когда линию берут рукой. Дальше линия едет,
+       а привязка «линия j - граница k» остаётся: иначе сдвинутая линия на первом же
+       движении «потеряла бы» свою сцену и куски переложились бы не туда. */
+    root._markAnchors = () => anchorPairs(scSecs());
+    /* Линию передвинули - длины сцен соседних кусков перекладываются тотчас: начало
+       сцены на линии остаётся на линии, а длина клипа не меняется - у одного куска
+       убавилось ровно столько, сколько прибавилось у следующего. Конец клипа держит
+       свою длину: последний кусок догоняет движение последней линии, а не растёт. */
+    root._marksToScenes = anchors => {
+      const cards = $$('.sc', root);
+      const secs = scSecs(), total = secs.reduce((a, b) => a + b, 0);
+      const marks = (root._clMarks || []).slice().sort((a, b) => a - b);
+      const cut = (anchors || []).filter(o => marks[o.j] != null && o.k >= 0 && o.k < secs.length - 1);
+      if (cards.length < 2 || !total || !cut.length) return null;
+      const edges = [0].concat(cut.map(o => Math.max(1, Math.min(total - 1, Math.round(marks[o.j]))))).concat([total]);
+      for (let i = 1; i < edges.length - 1; i++) edges[i] = Math.max(edges[i], edges[i - 1] + 3);
+      /* Сцены куска берутся по индексу границы, а не по её новой секунде: линия
+         передвигает границу между теми же сценами, иначе соседняя сцена «переехала» бы
+         в чужой кусок и длина ролика изменилась бы. */
+      let left = 0, done = 0, from = 0;
+      for (let p = 0; p <= cut.length; p++) {
+        const till = p < cut.length ? cut[p].k + 1 : secs.length;   // сцена till начинает следующий кусок
+        const idxs = []; for (let i = from; i < till; i++) idxs.push(i);
+        const len = edges[p + 1] - edges[p];
+        if (idxs.length && len >= 3) { left += pieceFit(idxs, len); done++; }
+        from = till;
+      }
+      return done ? { done, left } : null;
     };
     root._setScenes = list => {   // from the agent: replace all scenes
       if (!list.length) return 0;
@@ -3335,8 +3442,12 @@ export function makeRefMode(cfg) {
           if (cc && cc._segWords) { cc._segWords.a = g.a; cc._segWords.b = g.b; cc._paintSegWords?.(); }
         });
         toast(root._cascadeLeft
-          ? 'Общее время не удержалось: ' + root._cascadeLeft + ' с некуда переложить - сцены после этой упёрлись в свой предел.'
-          : 'Общее время клипа сохранено: секунды переложились на сцены после этой. Слова участков слушались для старых границ - переслушать их кнопкой «Сцены по треку».');
+          ? (root._cascadeMarked
+            ? 'Кусок между маркерами держится: ' + root._cascadeLeft + ' с некуда переложить - сцены этого куска упёрлись в свой предел (15 с, или 25 с с флагом «25 с»). Либо сдвиньте маркер, либо разбейте кусок ещё сценой.'
+            : 'Общее время не удержалось: ' + root._cascadeLeft + ' с некуда переложить - сцены после этой упёрлись в свой предел.')
+          : (root._cascadeMarked
+            ? 'Длина клипа сохранена: секунды переложились внутри куска между маркерами, начало сцены на линии не сдвинулось. Слова участков слушались для старых границ - переслушать их кнопкой «Сцены по треку».'
+            : 'Общее время клипа сохранено: секунды переложились на сцены после этой. Слова участков слушались для старых границ - переслушать их кнопкой «Сцены по треку».'));
       });      /* The cross in the header emptied the text, and the labelled button under the field did the
          same: two controls for one thing, one of them silent. The cross is gone, the button stayed -
          in the row under the field, on one level with the other buttons of the field. A scene is
@@ -3943,22 +4054,32 @@ export function makeRefMode(cfg) {
         document.createTextNode(' секунд · Кол-во сцен '), sCnt, sNum, cap);
       /* Флаг только в клипе: там длина задаётся треком, и лишняя секунда в сцене - это дырка
          в музыке. В других режимах общая длина ни к чему не привязана, и перекладывать
-         секунды между сценами незачем. */
+         секунды между сценами незачем. Ряд «Сцены» его больше не держит: флаг про линии
+         разметки и про длины сцен, поэтому стоит своим рядом под кнопками разметки
+         (там же, где «⚑ Маркер здесь»), а не правее границ длительности - два места для
+         одной галки человек читал как две разные настройки. */
       if (cfg.clipScenes) {
         const kl = document.createElement('label');
         kl.className = 'hint sr-keeptotal';
-        kl.style.cssText = 'display:inline-flex;gap:6px;align-items:center;margin-left:10px;white-space:nowrap';
+        kl.style.cssText = 'display:inline-flex;gap:6px;align-items:center;white-space:nowrap';
         const kc = document.createElement('input');
         kc.type = 'checkbox'; kc.className = 'sr-keeptotal-c'; kc.checked = !!lim.keep;
         kc.title = 'Правите одну сцену - клип остаётся той же длины: разница перекладывается на сцены, идущие следом. '
+          + 'Красная линия - начало сцены, и правка его не сдвигает: секунды перекладываются внутри куска между линиями. '
+          + 'Двигаете линию - длины сцен соседних кусков меняются сразу, длина клипа остаётся той же. '
           + 'Если сцена упёрлась в свой предел (15 с, или 25 с с флагом «25 с»), секунды идут дальше по порядку.';
-        kl.append(kc, document.createTextNode(' Сохранить общее время клипа'));
-        box.append(kl);
+        kl.append(kc, document.createTextNode(' Сохранить общее время клипа: следующий кусок отдаёт секунды, начало на маркере не двигается'));
+        const klRow = document.createElement('div');
+        klRow.className = 'row sr-keeptotal-row';
+        klRow.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap';
+        klRow.append(kl);
+        root._keepRow = klRow;   // ряд ставится под кнопками разметки: см. stRow.after(...)
         kc.addEventListener('change', () => {
           lim.keep = kc.checked;
           try { localStorage.setItem('h3-scene-limits-' + cfg.mode, JSON.stringify(lim)); } catch (e) { }
-          toast(kc.checked ? 'Длина клипа держится: секунды перекладываются на следующие сцены.'
-            : 'Длина клипа больше не держится: каждая сцена живёт своими секундами.');
+          toast(kc.checked
+            ? 'Длина клипа держится: секунды перекладываются на следующие сцены своего куска, начало сцены на маркере не двигается. Движение маркера тоже меняет длины сцен сразу.'
+            : 'Длина клипа больше не держится: каждая сцена живёт своими секундами, маркер длины не меняет.');
         });
       }
       const showNum = () => { sNum.hidden = cap.hidden = lim.how !== 'man'; };
@@ -4272,7 +4393,7 @@ export function makeRefMode(cfg) {
           const sel = root._clSel;
           cvHint.textContent = sel
             ? 'Выделен кусок ' + fmt(sel[0]) + '–' + fmt(sel[1]) + ' (двойной щелчок - снять); сцены считаются по нему'
-            : 'Волна трека: тяните мышью, чтобы выделить кусок; двойной щелчок снимает выделение. Клик без протяжки ставит жёлтую метку. Красную линию можно сдвинуть рукой - длительности между линиями пересчитываются сразу, двойной щелчок по линии убирает её.';
+            : 'Волна трека: тяните мышью, чтобы выделить кусок; двойной щелчок снимает выделение. Клик без протяжки ставит жёлтую метку. Красную линию можно сдвинуть рукой - длительности между линиями пересчитываются сразу, двойной щелчок по линии убирает её. С флагом «Сохранить общее время клипа» под кнопками та же линия тотчас перекладывает секунды между сценами соседних кусков, не меняя длины ролика.';
         };
         /* Ряд разметки под волной: клик ставит метку, кнопка превращает её в маркер.
            Счётчик показывает, сколько сцен выйдет, - человек видит результат ещё до
@@ -4379,13 +4500,30 @@ export function makeRefMode(cfg) {
           const lo = (i > 0 ? list[i - 1] : 0) + 1, hi = (i < list.length - 1 ? list[i + 1] : d) - 1;
           if (hi <= lo) return;
           const v = Math.max(lo, Math.min(hi, at(ev)));
-          if (list[i] !== v) { list[i] = v; root._clMarks = list; }
+          if (list[i] !== v) {
+            list[i] = v; root._clMarks = list;
+            /* Линия - это начало сцены, и вместе с ней едут длины соседних кусков:
+               человек видит результат на карточках и в «≈ N с в итоге» сразу, а не
+               после кнопки. Флаг «Сохранить общее время» для этого и нужен; без него
+               каждая сцена живёт своими секундами, и линия длины не меняет. */
+            if (lim.keep) {
+              const r = root._marksToScenes(root._markAnchor);
+              if (r && r.done) { recount(); root._markDone = r.done; root._markLeft = r.left; }
+            }
+          }
           paintMarks();
         };
         cv.addEventListener('mousedown', ev => {
           if (!root._clPeaks) return;
           const mi = markNear(ev);
-          if (mi != null) { dragMark = mi; return; }
+          if (mi != null) {
+            dragMark = mi;
+            /* Привязка «линия - граница сцены» снимается в момент, когда линию берут:
+               иначе сдвинутая линия свою сцену потеряла бы, и куски переложились бы не туда. */
+            root._markAnchor = root._markAnchors();
+            root._markDone = 0; root._markLeft = 0;
+            return;
+          }
           pressX = ev.clientX; prevSel = root._clSel;
           dragging = at(ev); root._clSel = [dragging, dragging]; drawWave();
         });
@@ -4396,7 +4534,18 @@ export function makeRefMode(cfg) {
           root._clSel = [dragging, at(ev)]; drawWave(); waveHint();
         });
         cv.addEventListener('mouseup', ev => {
-          if (dragMark != null) { dragMark = null; paintMarks(); return; }
+          if (dragMark != null) {
+            dragMark = null; paintMarks();
+            /* Итог перекладки - один раз после того, как руку убрали: на каждом
+               движении мыши такие тосты закрыли бы страницу. */
+            if (root._markDone) {
+              toast(root._markLeft
+                ? 'Куски между линиями переложились, но ' + root._markLeft + ' с некуда деть: сцены куска упёрлись в свой предел (15 с, или 25 с с флагом «25 с»). Разбейте кусок ещё сценой или верните линию.'
+                : 'Длины сцен переложены по новой линии, длина клипа та же: ' + Math.round(root._clipSec || 0) + ' с. Начало сцены на линии не сдвинулось.');
+            }
+            root._markDone = 0; root._markLeft = 0;
+            return;
+          }
           if (dragging === null) return;
           /* Клик (рука не сдвинулась) - это метка, а не пустое выделение: раньше клик
              только снимал выделение, и место для маркера приходилось искать протяжкой. */
@@ -4410,7 +4559,9 @@ export function makeRefMode(cfg) {
           dragging = null; drawWave(); waveHint();
         });
         /* Мышь отпустили вне волны: без этого линия осталась бы приклеена к курсору. */
-        document.addEventListener('mouseup', () => { if (dragMark != null) { dragMark = null; paintMarks(); } });
+        document.addEventListener('mouseup', () => {
+          if (dragMark != null) { dragMark = null; paintMarks(); root._markDone = 0; root._markLeft = 0; }
+        });
         cv.addEventListener('dblclick', ev => {
           const mi = markNear(ev);
           if (mi != null) { (root._clMarks || []).splice(mi, 1); paintMarks(); return; }
@@ -4778,10 +4929,13 @@ export function makeRefMode(cfg) {
            больше нет. Галка держания голоса из «Аудио» убрана совсем,
            её ряд скрыт - мёртвого места не остаётся. */
         const stRow = $('.lm-start', root) && $('.lm-start', root).closest('div');
-        if (stRow) { stRow.after(info, cv, cvHint, mRow); }
+        /* Флаг держания общей длины ставится сразу под рядом кнопок разметки: он про те
+           же линии и про те же сцены, а не про границы длительности в ряду «Сцены». */
+        const waveBlock = [info, cv, cvHint, mRow, root._keepRow].filter(Boolean);
+        if (stRow) { stRow.after(...waveBlock); }
         else {
           const mc = $('.lm-snd', root) && $('.lm-snd', root).closest('.card');
-          if (mc) mc.append(info, cv, cvHint, mRow);
+          if (mc) mc.append(...waveBlock);
         }
         const vocRow = vocOf() && vocOf().closest('label');
         if (vocRow) vocRow.hidden = true;
@@ -5038,7 +5192,7 @@ export function makeRefMode(cfg) {
            стоят инфо о треке и волна - едут вместе с ним. */
         const stIn = $('.lm-start', root), stRow = stIn && stIn.closest('div');
         if (stRow) {
-          const wave = $$('.cl-info, .cl-wave, .cl-wave-hint, .cl-markrow', root);
+          const wave = $$('.cl-info, .cl-wave, .cl-wave-hint, .cl-markrow, .sr-keeptotal-row', root);
           $('.mus-filmrow', root).after(stRow);
           if (wave.length) stRow.after(...wave);
         }
