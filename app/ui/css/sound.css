@@ -34,6 +34,10 @@
 .atrim .at-cuts{position:absolute;inset:0;pointer-events:none}
 .atrim .at-cut{position:absolute;top:-1px;bottom:-1px;width:2px;background:#ff5a6a;cursor:ew-resize;pointer-events:auto;touch-action:none}
 .atrim .at-cut::before{content:'';position:absolute;top:0;bottom:0;left:50%;width:14px;transform:translateX(-50%)}
+/* Подписи длительностей между маркерами: слой не ловит мышь, чтобы не мешать тянуть линию */
+.atrim .at-cutlens{position:absolute;inset:0;pointer-events:none}
+.atrim .at-cutlen{position:absolute;bottom:2px;transform:translateX(-50%);font:700 10px/1.2 var(--mono);color:#e8e8e8;text-shadow:0 1px 2px rgba(0,0,0,.85);white-space:nowrap}
+.atrim .at-cutlen[hidden]{display:none}
 .atrim .at-markrow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .atrim .at-markrow .at-mcut-i{color:var(--dim);font-size:11.5px}
 

@@ -4211,6 +4211,25 @@ export function makeRefMode(cfg) {
            поэтому сцены встанут ровно туда, где стоит линия. */
         root._clMark = null; root._clMarks = [];
         const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+        /* План сцен между линиями: сколько секунд в каждом куске и на сколько сцен он
+           разойдётся (кусок длиннее 25 с делится равными частями). Один и тот же план
+           рисует подписи на волне и кормит счётчик под ней, поэтому оба меняются на
+           каждое движение маркера, а не только после кнопки. */
+        const gapPlan = () => {
+          const d = root._scTrack || 0;
+          const list = (root._clMarks || []).filter(t => t > .05 && t < d - .05).sort((a, b) => a - b);
+          const edges = [0, ...list, d], out = [];
+          for (let i = 0; i + 1 < edges.length; i++) {
+            const a = edges[i], b = edges[i + 1], sec = b - a;
+            if (sec < 1) continue;
+            const n = Math.max(1, Math.ceil(sec / SCENE_MAX_LONG));
+            out.push({ a, b, sec, n, each: sec / n });
+          }
+          return out;
+        };
+        const sec1 = v => (Math.round(v * 10) / 10).toFixed(1).replace('.', ',');
+        const planText = () => gapPlan().map(p => Math.round(p.sec) + ' с'
+          + (p.n > 1 ? ' → ' + p.n + ' сцен по ' + sec1(p.each) + ' с' : '')).join(' · ');
         const drawWave = () => {
           const g = cv.getContext('2d'); if (!g) return;
           const W = cv.width, H = cv.height, pk = root._clPeaks;
@@ -4232,6 +4251,20 @@ export function makeRefMode(cfg) {
           /* Метка и маркеры рисуются поверх: метка - жёлтая (куда встанет следующий
              маркер), маркеры - тонкие красные (начала будущих сцен). */
           const px = t => Math.round(W * t / (root._scTrack || 1));
+          /* Длительность между линиями пишем прямо на волне: человек смотрит на трек и
+             видит «48 с → 2», а не считает в уме. Узкие куски не подписываем - текст
+             полезнее спрятать, чем наложить его друг на друга. */
+          const gaps = gapPlan();
+          if (gaps.length) {
+            g.font = '700 10px ui-monospace, monospace';
+            g.textAlign = 'center'; g.textBaseline = 'top';
+            g.fillStyle = '#e8e8e8';
+            gaps.forEach(p => {
+              const x0 = px(p.a), x1 = px(p.b);
+              if (x1 - x0 < 46) return;
+              g.fillText(Math.round(p.sec) + ' с' + (p.n > 1 ? ' → ' + p.n : ''), (x0 + x1) / 2, 2);
+            });
+          }
           (root._clMarks || []).forEach(t => { g.fillStyle = '#ff5a6a'; g.fillRect(px(t) - 1, 0, 2, H); });
           if (root._clMark != null) { g.fillStyle = '#ffd23f'; g.fillRect(px(root._clMark) - 1, 0, 2, H); }
         };
@@ -4239,7 +4272,7 @@ export function makeRefMode(cfg) {
           const sel = root._clSel;
           cvHint.textContent = sel
             ? 'Выделен кусок ' + fmt(sel[0]) + '–' + fmt(sel[1]) + ' (двойной щелчок - снять); сцены считаются по нему'
-            : 'Волна трека: тяните мышью, чтобы выделить кусок; двойной щелчок снимает выделение. Клик без протяжки ставит жёлтую метку.';
+            : 'Волна трека: тяните мышью, чтобы выделить кусок; двойной щелчок снимает выделение. Клик без протяжки ставит жёлтую метку. Красную линию можно сдвинуть рукой - длительности между линиями пересчитываются сразу, двойной щелчок по линии убирает её.';
         };
         /* Ряд разметки под волной: клик ставит метку, кнопка превращает её в маркер.
            Счётчик показывает, сколько сцен выйдет, - человек видит результат ещё до
@@ -4260,10 +4293,11 @@ export function makeRefMode(cfg) {
         mRow.append(bMark, bClr, mInfo);
         const paintMarks = () => {
           const n = (root._clMarks || []).length;
+          const gaps = gapPlan();
           bMark.disabled = root._clMark == null || !root._clPeaks;
           bClr.disabled = !n;
           mInfo.textContent = n
-            ? 'маркеров: ' + n + ' · сцен по ним выйдет ' + (n + 1) + ' (кусок длиннее 25 с делится равными частями)'
+            ? 'маркеров: ' + n + ' · сцен выйдет ' + gaps.reduce((q, p) => q + p.n, 0) + ': ' + planText()
             : root._clMark != null
               ? 'метка на ' + fmt(root._clMark) + ' · «⚑ Маркер здесь» поставит сюда красную линию'
               : 'клик по волне (без протяжки) ставит жёлтую метку';
@@ -4278,18 +4312,48 @@ export function makeRefMode(cfg) {
         bClr.onclick = () => { root._clMarks = []; paintMarks(); };
         let dragging = null;
         let pressX = null, prevSel = null;   // клик без протяжки - метка, протяжка - выделение куска
+        let dragMark = null;                 // красную линию можно сдвинуть рукой
         const at = ev => {
           const r = cv.getBoundingClientRect();
           const x = Math.min(1, Math.max(0, (ev.clientX - r.left) / Math.max(1, r.width)));
           return Math.round(x * (root._scTrack || 0));
         };
+        /* Линия тонкая, поэтому берём ближайшую в пределах 6 пикселей: рука человека
+           всё равно попадает примерно, а тянуть надо именно ту линию, к которой потянулись. */
+        const markNear = ev => {
+          const r = cv.getBoundingClientRect(), d = root._scTrack || 1, x = ev.clientX - r.left;
+          let best = null, bd = 6;
+          (root._clMarks || []).forEach((t, i) => {
+            const dist = Math.abs(x - r.width * t / d);
+            if (dist < bd) { bd = dist; best = i; }
+          });
+          return best;
+        };
+        /* Маркер не может перепрыгнуть через соседа: границы куска тогда не перепутаются,
+           и подписи длительностей останутся на своих местах. */
+        const moveMark = (i, ev) => {
+          const list = (root._clMarks || []).slice(), d = root._scTrack || 1;
+          const lo = (i > 0 ? list[i - 1] : 0) + 1, hi = (i < list.length - 1 ? list[i + 1] : d) - 1;
+          if (hi <= lo) return;
+          const v = Math.max(lo, Math.min(hi, at(ev)));
+          if (list[i] !== v) { list[i] = v; root._clMarks = list; }
+          paintMarks();
+        };
         cv.addEventListener('mousedown', ev => {
           if (!root._clPeaks) return;
+          const mi = markNear(ev);
+          if (mi != null) { dragMark = mi; return; }
           pressX = ev.clientX; prevSel = root._clSel;
           dragging = at(ev); root._clSel = [dragging, dragging]; drawWave();
         });
-        cv.addEventListener('mousemove', ev => { if (dragging === null) return; root._clSel = [dragging, at(ev)]; drawWave(); waveHint(); });
+        cv.addEventListener('mousemove', ev => {
+          if (dragMark != null) { moveMark(dragMark, ev); return; }
+          cv.style.cursor = markNear(ev) != null ? 'ew-resize' : 'crosshair';
+          if (dragging === null) return;
+          root._clSel = [dragging, at(ev)]; drawWave(); waveHint();
+        });
         cv.addEventListener('mouseup', ev => {
+          if (dragMark != null) { dragMark = null; paintMarks(); return; }
           if (dragging === null) return;
           /* Клик (рука не сдвинулась) - это метка, а не пустое выделение: раньше клик
              только снимал выделение, и место для маркера приходилось искать протяжкой. */
@@ -4302,7 +4366,13 @@ export function makeRefMode(cfg) {
           root._clSel = Math.abs(b - dragging) < 2 ? null : [Math.min(dragging, b), Math.max(dragging, b)];
           dragging = null; drawWave(); waveHint();
         });
-        cv.addEventListener('dblclick', () => { root._clSel = null; drawWave(); waveHint(); });
+        /* Мышь отпустили вне волны: без этого линия осталась бы приклеена к курсору. */
+        document.addEventListener('mouseup', () => { if (dragMark != null) { dragMark = null; paintMarks(); } });
+        cv.addEventListener('dblclick', ev => {
+          const mi = markNear(ev);
+          if (mi != null) { (root._clMarks || []).splice(mi, 1); paintMarks(); return; }
+          root._clSel = null; drawWave(); waveHint();
+        });
         const loadWave = async () => {
           const f = trackFile();
           if (!f) { cv.hidden = true; root._clPeaks = null; root._clMark = null; root._clMarks = []; paintMarks(); return; }

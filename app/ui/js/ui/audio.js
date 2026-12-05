@@ -607,6 +607,9 @@ export function boundsOf(cuts, dur0, maxSec) {
   return out;
 }
 
+/* Секунды для подписей: одна цифра после запятой и запятая, как человек пишет сам. */
+export function secTxt(v) { return (Math.round((+v || 0) * 10) / 10).toFixed(1).replace('.', ','); }
+
 export class AudioTrimmer {
   constructor(o = {}) {
     this.o = o;
@@ -648,6 +651,7 @@ export class AudioTrimmer {
          уже проставил, - сцены потом режутся именно по этим линиям. */
       '<i class="at-mark" hidden title="метка: клик по волне ставит её сюда, ▶ слушает от неё, «Маркер здесь» рисует на ней линию"><b></b></i>' +
       '<div class="at-cuts" hidden></div>' +
+      '<div class="at-cutlens" hidden></div>' +
       '<div class="at-fade" hidden>' +
       '<button class="at-fd" type="button" data-f="l" title="Плавно набирает силу: тишина у левого маркера - полная громкость у правого. За краями выделенного звук не меняется."><svg viewBox="0 0 20 14" aria-hidden="true"><path d="M1 13V11h4V8h4V5h4V2h6"/></svg></button>' +
       '<button class="at-fd" type="button" data-f="r" title="Плавно стихает: полная громкость у левого маркера - тишина у правого. За краями выделенного звук не меняется."><svg viewBox="0 0 20 14" aria-hidden="true"><path d="M19 13V11h-4V8h-4V5h-4V2H1"/></svg></button>' +
@@ -811,6 +815,37 @@ export class AudioTrimmer {
      рамки блока, маркер едет не туда, куда указывает палец: на толщину рамки и на величину
      прокрутки. Холст и рисуется, и двигается вместе с прокруткой - значит не врёт. */
   _hitRect() { const c = this.cv || this.q('.at-cv'); return (c || this.q('.at-wave')).getBoundingClientRect(); }
+  /* Куски между маркерами и сколько сцен из каждого выйдет. Без предела (cap) показываем
+     просто длину куска; с пределом - ещё и деление: кусок длиннее предела расходится
+     равными сценами, а начало сцены всё равно стоит на маркере. Один расчёт кормит и
+     подписи на волне, и счётчик под ней, поэтому оба меняются на каждое движение линии. */
+  gapPlan(cap) {
+    const d = this.dur0 || 0;
+    const edges = [0, ...(this.cuts || []).map(x => +x || 0).filter(x => x > .05 && x < d - .05).sort((a, b) => a - b), d];
+    const out = [];
+    for (let i = 0; i + 1 < edges.length; i++) {
+      const a = edges[i], b = edges[i + 1], sec = b - a;
+      if (sec < .5) continue;
+      const n = cap > 0 ? Math.max(1, Math.ceil(sec / cap)) : 1;
+      out.push({ a, b, sec, n, each: sec / n });
+    }
+    return out;
+  }
+  /* Счётчик под волной говорит не «линий N», а что из них выйдет: сколько сцен и по
+     сколько секунд. Зовётся и при перестройке ряда, и на каждое движение линии. */
+  _markInfo() {
+    const mi = this.q('.at-mcut-i'); if (!mi) return;
+    const on = !!this.dur0, n = (this.cuts || []).length;
+    const plan = on && n ? this.gapPlan(this.sceneCap || 0) : [];
+    const sum = plan.reduce((q, p) => q + p.n, 0);
+    const txt = !on ? '' : (n
+      ? 'маркеров: ' + n + (this.sceneCap > 0
+        ? ' · сцен выйдет ' + sum + ': ' + plan.map(p => Math.round(p.sec) + ' с'
+          + (p.n > 1 ? ' → ' + p.n + ' по ' + secTxt(p.each) + ' с' : '')).join(' · ')
+        : ' · сцен по ним выйдет ' + (n + 1))
+      : 'маркеров нет: метка стоит на ' + (this.mark == null ? '—' : this.mark.toFixed(1).replace('.', ',') + ' с'));
+    if (mi.textContent !== txt) mi.textContent = txt;
+  }
   _paint() {
     const box = this.q('.at-wave'), dpr = devicePixelRatio || 1;
     /* Стенд стоит в свёрнутой карточке - ширины нет и рисовать не на чём. Прежняя волна
@@ -875,6 +910,29 @@ export class AudioTrimmer {
         c.style.left = Math.max(0, Math.min(W - 2, px(t))) + 'px';
       });
     }
+    /* Подписи между линиями: сколько секунд в куске и на сколько сцен он разойдётся.
+       Пишутся тем же преобразованием время→пиксель, что и сами линии, поэтому не
+       расходятся при приближении; узкие куски не подписываем - текст налезал бы сам
+       на себя. Пересчёт идёт на каждое движение линии, а не только после кнопки. */
+    const cutlens = this.q('.at-cutlens');
+    if (cutlens) {
+      const plan = this.gapPlan(this.sceneCap || 0);
+      cutlens.hidden = !this.dur0 || !(this.cuts || []).length;
+      while (cutlens.children.length < plan.length) {
+        const s = document.createElement('i');
+        s.className = 'at-cutlen';
+        cutlens.append(s);
+      }
+      while (cutlens.children.length > plan.length) cutlens.lastElementChild.remove();
+      plan.forEach((p, j) => {
+        const s = cutlens.children[j], x0 = px(p.a), x1 = px(p.b);
+        s.style.left = Math.round((x0 + x1) / 2) + 'px';
+        s.textContent = Math.round(p.sec) + ' с' + (p.n > 1 ? ' → ' + p.n : '');
+        s.title = Math.round(p.sec) + ' с между маркерами'
+          + (p.n > 1 ? ' · делится на ' + p.n + ' сцен по ' + secTxt(p.each) + ' с' : ' · одна сцена');
+        s.hidden = (x1 - x0) < 44;
+      });
+    }
     // the two stairs of the fade mode stand on the edges of what is marked, not in the corner
     const fd = this.q('.at-fade');
     if (fd) {
@@ -920,11 +978,7 @@ export class AudioTrimmer {
       this.q('.at-mcut').disabled = !on || this.mark == null;
       this.q('.at-mhere').disabled = this.q('.at-mend').disabled = !on || this.mark == null;
       this.q('.at-mback').disabled = this.q('.at-mall').disabled = !on || !n;
-      const mi = this.q('.at-mcut-i');
-      const txt = !on ? '' : (n
-        ? 'маркеров: ' + n + ' · сцен по ним выйдет ' + (n + 1)
-        : 'маркеров нет: метка стоит на ' + (this.mark == null ? '—' : this.mark.toFixed(1).replace('.', ',') + ' с'));
-      if (mi.textContent !== txt) mi.textContent = txt;
+      this._markInfo();
     }
     // пока прибор дослушивает слова, кнопки, которые зовут распознавание или звук, спят:
     // второе распознавание поверх первого только грузит машину, а прослушивание мешает человеку
@@ -1194,7 +1248,7 @@ export class AudioTrimmer {
       const r = this._hitRect();
       const v = this.tAt(Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width))));
       this.cuts[this._grabCut] = Math.max(.05, Math.min(this.dur0 - .05, v));
-      this._paint();
+      this._paint(); this._markInfo();
     });
     const endCutGrab = () => {
       if (this._grab !== 'c') return;
