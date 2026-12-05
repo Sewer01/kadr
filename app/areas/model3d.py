@@ -318,7 +318,7 @@ for _d in FIELDS["icon-motion"]:      # общие с «по картинке» 
     _d.setdefault("g", "gen")
 
 
-def _mk_folder(raw, under):
+def _mk_folder(raw, under, root_out=""):
     """Папка, которую человек выбрал кнопкой: в Windows это обычное окно выбора папки.
 
     Значки пишет ядро, а оно понимает только свою папку вывода - поэтому туда идёт имя
@@ -331,8 +331,16 @@ def _mk_folder(raw, under):
         return ""
     parts = [p for p in raw.replace("\\", "/").split("/") if p]
     if under:
-        if os.path.isabs(raw) or ":" in raw or ".." in parts:
+        if ".." in parts:
             return None
+        if os.path.isabs(raw) or ":" in raw:
+            # поле показало путь целиком (так человеку понятнее): если это путь внутри
+            # папки вывода ядра, сводим его к имени подпапки, которое и понимает ядро
+            base = os.path.normpath(str(root_out or ""))
+            here = os.path.normpath(raw)
+            if not base or not os.path.normcase(here).startswith(os.path.normcase(base) + os.sep):
+                return None
+            parts = [x for x in here[len(base):].replace("\\", "/").split("/") if x]
         return re.sub(r"[^\w\-. ]+", "-", "/".join(parts))[:80]
     if os.path.isabs(raw) and os.path.isdir(os.path.dirname(os.path.normpath(raw))):
         return os.path.normpath(raw)
@@ -381,7 +389,7 @@ def _mk_write(graph, nid, fld, val, label, fixes):
     fixes.append(label + ": " + str(old) + " -> " + str(val))
 
 
-def _mk_set_fields(key, graph, got, fixes):
+def _mk_set_fields(key, graph, got, fixes, root_out=""):
     """Настройки человека в графе. Ключей, которых нет в списке, не бывает: страница отдаёт
     то же, что объявлено здесь, а всё постороннее просто игнорируется."""
     for d in FIELDS.get(key, ()):
@@ -427,7 +435,7 @@ def _mk_set_fields(key, graph, got, fixes):
         if d["t"] == "folder":
             # папку человек берёт кнопкой из окна Windows, руками её не пишет: пустое значение
             # означает «обычная папка», поэтому оно тоже записывается, а не игнорируется
-            val = _mk_folder(raw, d.get("under"))
+            val = _mk_folder(raw, d.get("under"), root_out)
             if val == "" and "d" in d:
                 val = str(d["d"])       # пустое поле = обычная папка этого режима, а не корень вывода
             if val is None:
@@ -1254,7 +1262,9 @@ class MakerMixin:
             if err is not None:
                 return err
         if isinstance(got, dict):
-            _mk_set_fields(mv["fields"], graph, got, fixes)
+            _cr = self.comfy_root() or ""
+            _mk_set_fields(mv["fields"], graph, got, fixes,
+                           str(Path(_cr) / "ComfyUI" / "output") if _cr else "")
         # подгонка под файлы на диске касается генерации; в режиме «из видео» её в графе нет
         if not from_video:
             fixes += self._mk_fit_graph(kind, graph)

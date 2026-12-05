@@ -3638,7 +3638,7 @@ export function makeRefMode(cfg) {
       });
       root._bedOn = () => bedOn;
       bedPaint();
-      $('h3', hdr).innerHTML = '<span class="n">5</span>Параметры';
+      $('h3', hdr).innerHTML = '<span class="n">5</span>Параметры вывода';
       $('.lm-qnote', root)?.remove();
       const how = $('details.agvar', top); if (how) how.open = false;
       // mode first, then format, quality, sound
@@ -3655,7 +3655,11 @@ export function makeRefMode(cfg) {
       // (mode and sound on the left, format and quality on the right) is what made this card look
       // foreign, so the rows simply stand under each other in the usual order
       const modeRow = mk('row', '<div class="row-l">Режим</div>'); modeRow.append(q, qh);
-      const sndRow = mk('row', '<div class="row-l">Звук</div>'); sndRow.append(snd, sh);
+      /* ряда «Звук» больше нет: решает сам файл (об этом говорит карточка «Аудио»),
+         переключатель скрыт - оставалась одна подпись висеть артефактом */
+      const sndOn = (snd && !snd.hidden) || (sh && !sh.hidden);
+      const sndRow = sndOn ? mk('row', '<div class="row-l">Звук</div>') : null;
+      if (sndOn) sndRow.append(snd, sh);
       const modeSeg = $('.lm-mode', root), modeHint = $('.lm-mode-hint', root);
       const how2 = mk('row', '<div class="row-l">Как считать</div>'); how2.append(modeSeg, modeHint);
       (how || hdr).after(...[fmt, qual, modeRow, how2, sndRow].filter(Boolean));   // format and quality first, as elsewhere

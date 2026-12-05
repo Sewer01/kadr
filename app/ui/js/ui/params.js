@@ -40,7 +40,7 @@ export function frames(sec) { let f = Math.max(5, Math.round(sec * 24)); return 
 /* ---------- shared params / preview builders ---------- */
 export function paramsCard(el, st, opts) {
   el.innerHTML = `
-    <div class="card-h"><h3><span class="n">${opts.n}</span>Параметры</h3></div>
+    <div class="card-h"><h3><span class="n">${opts.n}</span>Параметры вывода</h3></div>
     <div class="row">
       <div class="row-l">Формат</div>
       <div class="chips">${ASPECTS.map(a => {

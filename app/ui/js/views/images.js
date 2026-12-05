@@ -250,7 +250,7 @@ export const imgSeedForm = (S, fd) => { if (S.seedFixed && S.seed) fd.append('se
     <div class="grid"><div class="col">
       <div class="row qw-top"><div class="seg qw-kind kr-kind"><button data-k="edit" type="button" title="Изменить ваше изображение по описанию">Править изображение</button><button data-k="sheet" type="button" title="Собрать лист персонажа: 4 или 6 видов с разных сторон">Лист персонажа</button><button data-k="story" type="button" title="История по кадрам из изображений героя и места">Раскадровка</button><button data-k="totext" type="button" class="on">Изображение по тексту</button></div></div>
       <div class="card" data-scenarobox="krea"></div>
-      <div class="card"><div class="card-h"><h3><span class="n">2</span>Параметры</h3></div>
+      <div class="card"><div class="card-h"><h3><span class="n">2</span>Параметры вывода</h3></div>
         <div class="row"><div class="row-l">Модель</div>
           <div class="seg kr-eng" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><button data-e="krea">Krea 2<small>лучшее качество, можно в коммерцию</small></button><button data-e="h3img">MiniMax H3 Image<small>очень высоко: до 16 МП</small></button><button data-e="flux">FLUX klein<small>лёгкая модель; лицензию см. в списке моделей</small></button><button data-e="qwen">Qwen 2.1<small>текст на изображении, не для коммерции</small></button></div>
           <div class="row kr-h3mp" hidden style="margin-top:10px"><div class="row-l">Размер результата</div>
@@ -451,7 +451,7 @@ export const imgSeedForm = (S, fd) => { if (S.seedFixed && S.seed) fd.append('se
         </div>
         <div class="hint qw-morehint" style="margin-top:8px"></div></div>
       <div class="card" data-scenarobox="qwen"></div>
-      <div class="card"><div class="card-h"><h3><span class="n">3</span>Параметры</h3></div>
+      <div class="card"><div class="card-h"><h3><span class="n">3</span>Параметры вывода</h3></div>
           <div class="row qw-storyopts" hidden style="margin-bottom:12px"><div class="row-l">Как рисовать</div>
             <div class="seg qw-fr" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><button data-fr="1">По кадрам<small>каждый кадр отдельно, лист склеит программа</small></button><button data-fr="0">Одним листом<small>одно изображение сразу</small></button></div>
             <div class="row qw-lnrow" style="margin-top:10px"><div class="row-l">Линия между кадрами</div>

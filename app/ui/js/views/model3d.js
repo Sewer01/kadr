@@ -483,6 +483,8 @@ const pickHtml = (f, opts, cur, flat) => {
    быть похож на остальные; pair - два числа можно ставить в один ряд. */
 const fieldHtml = f => {
   const v = f.value, hint = f.hint || '';
+  /* Подпись поля - только подпись: выбранное уже горит на кнопке, повторять его справа
+    у заголовка - дублирование. Число ползунка остаётся: больше его нигде не видно. */
   const lab = at => `<div class="row-l">${esc(f.label)}<span data-for="${f.k}">${esc(at || '')}</span></div>`;
   const block = (inner, at, note, pair) => {
     const h = note === undefined ? hint : note;
@@ -504,13 +506,13 @@ const fieldHtml = f => {
     const o = [{v: '1', label: 'Случайный - каждый раз новое видео'},
                {v: '0', label: 'Фиксированный - тот же вариант снова'}];
     return {pair: false, html: `<div class="mk-cell" data-row="${f.k}">
-        ${lab(v ? 'Случайный' : 'Фиксированный')}${pickHtml(f, o, v ? '1' : '0')}</div>`};
+        ${lab('')}${pickHtml(f, o, v ? '1' : '0')}</div>`};
   }
   if (f.t === 'bool') return pair2([{v: '1', label: 'Да'}, {v: '0', label: 'Нет'}], v ? '1' : '0');
   if (f.t === 'sel' || f.t === 'preset') {
     const opts = f.opts || [];
     const at = headOf((opts.find(o => String(o.v) === String(v)) || {}).label);
-    return short(opts) ? pair2(opts, v) : block(pickHtml(f, opts, v), at);
+    return short(opts) ? pair2(opts, v) : block(pickHtml(f, opts, v), '');
   }
   /* «кто в кадре и что делает» обычно живёт в общем окне «Сценарий»; это поле остаётся запасным
      на случай, если то окно не построилось, - текст и тогда должен редактироваться */
@@ -519,7 +521,11 @@ const fieldHtml = f => {
   /* папку человек берёт кнопкой: в Windows это обычное окно выбора папки. Пустое поле - обычная
      папка программы; кнопка «Обычная» появляется, как только выбрали свою */
   if (f.t === 'folder') {
-    const cur = String(v || ''), def = String(f.def || ''), path = String(f.path || '');
+    const path = String(f.path || '');
+    /* значки пишет ядро, а оно понимает только имя подпапки вывода: человеку показываем
+       путь целиком, как в 3D, а программа сведёт его обратно к этому имени */
+    const shown = x => (!x || !path || /^[a-z]:/i.test(x) ? x : path);
+    const cur = shown(String(v || '')), def = shown(String(f.def || ''));
     /* путь по умолчанию показан прямо в поле: человеку важно видеть, КУДА ляжет файл,
        а не гадать по слову «обычная». Пустое поле значит то же самое - программа подставит
        этот путь, поэтому вводить его не нужно. */
@@ -642,8 +648,6 @@ const fillFields = (kind, box, fs) => {
     if (b) {
       const seg = b.parentElement;
       seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-      const lab = box.querySelector(`[data-for="${seg.dataset.k}"]`);
-      if (lab) lab.textContent = b.dataset.lab || b.dataset.v;
       shown();
       return;
     }
