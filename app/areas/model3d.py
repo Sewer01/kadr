@@ -54,6 +54,23 @@ ICON_MODES = {
     },
 }
 
+# Чем заканчивается «2D анимация» - те два выхода, что есть у автора графов. Это не галки
+# «сохранить побольше»: в режиме стикера ненужные выходные узлы вырезаются из графа до пуска,
+# иначе ядро считало бы PNG-кадры и WEBP впустую и человек ждал бы вдвое дольше (так же
+# поступает автор - workflows.py её сборки, где outputs просто удаляются из копии графа).
+ICON_OUTS = {
+    "icons": {"title": "Иконки и персонажи",
+              "what": "кадры PNG, анимированный WEBP и стикер - всё, что сохраняет граф"},
+    "tg": {"title": "Стикеры для Telegram",
+           "what": "только WebM-стикер: прозрачный фон, 512 px, до 256 КБ, до 3 секунд"},
+}
+TG_HIDE = ("dur", "sizeorig", "size", "speed", "side")   # стикер сам знает свои размеры
+# Узел стикера в графе один и тот же в обоих режимах источника: режим «повтор движений»
+# не перестраивает граф значков, а подменяет только видеовыход генерации, поэтому ветки
+# файлов (mp4, PNG, WEBP, стикер) у обоих режимов общие.
+TG_KEEP = ("242",)                                       # TelegramStickerWebM: <папка>/telegram/sticker
+TG_SECONDS = 3.0                                         # дольше Telegram всё равно не берёт
+
 # Два режима 3D - те же два, что у автора графов: «Чисто» (Trellis 2) и «Точно» (TripoSplat).
 # Мы взяли только Trellis, поэтому в разделе был один режим вместо двух. Они не заменяют друг
 # друга: один делает гладкую поверхность и съедает мелочи, другой держит форму и мелкие детали,
@@ -129,6 +146,8 @@ FIELDS = {
          "min": 0, "max": 2_000_000, "step": 10_000, "hint": "0 - не ограничивать"},
         {"k": "crease", "t": "int", "label": "Сглаживание рёбер, градусов", "w": (("332:238", "crease_angle"),),
          "min": 0, "max": 180, "step": 5, "hint": "30 - держать острые рёбра, 180 - всё мягко"},
+        {"k": "outfolder", "t": "folder", "label": "Папка для модели", "w": (("342", "folder"),),
+         "hint": "пусто - обычная папка программы; кнопка открывает окно Windows"},
         {"k": "bg", "t": "bool", "label": "Убирать фон автоматически", "w": (("332:248", "switch"),),
          "hint": "выключите, чтобы взять прозрачность самой картинки"},
         {"k": "quality", "t": "preset", "label": "Качество расчёта", "opts": (
@@ -165,6 +184,8 @@ FIELDS = {
          "min": 0, "max": 2_000_000, "step": 10_000, "hint": "0 - не ограничивать"},
         {"k": "crease", "t": "int", "label": "Сглаживание рёбер, градусов", "w": (("107:102", "crease_angle"),),
          "min": 0, "max": 180, "step": 5, "hint": "30 - держать острые рёбра, 180 - всё мягко"},
+        {"k": "outfolder", "t": "folder", "label": "Папка для модели", "w": (("116", "folder"),),
+         "hint": "пусто - обычная папка программы; кнопка открывает окно Windows"},
         {"k": "quality", "t": "preset", "label": "Качество расчёта", "opts": (
             ("fast", "Быстрее: 10 шагов", (("107:6", "steps", 10),)),
             ("normal", "Обычно: 20 шагов", (("107:6", "steps", 20),)),
@@ -201,8 +222,8 @@ FIELDS = {
         {"k": "side", "t": "sel", "label": "Сторона значка", "w": (("242", "side"), ("245", "side")),
          "opts": ((256, "256 - лёгкий файл"), (512, "512 - предел Telegram")),
          "hint": "Telegram всё равно сожмёт значок до 256 КБ"},
-        {"k": "folder", "t": "text", "label": "Папка для значков", "w": (("138", "value"),),
-         "hint": "папка в выводе ComfyUI; в неё лягут webm, webp и кадры"},
+        {"k": "folder", "t": "folder", "under": True, "label": "Папка для значков", "w": (("138", "value"),),
+         "hint": "папка внутри вывода ComfyUI; в неё лягут webm, webp и кадры"},
         {"k": "subject", "t": "subject", "label": "Кто в кадре и что делает", "w": (("105:104", "prompt"),),
          "split": "The background is",
          "hint": "лучше по-английски; хвост про ровный фон и петлю программа оставит свой"},
@@ -234,6 +255,63 @@ FIELDS["icon-motion"] = (
     {"k": "seed", "t": "int", "label": "Номер варианта", "w": (("mo:11", "noise_seed"),),
      "min": 0, "max": 9_000_000_000_000_000, "step": 1},
 )
+
+
+# Настройки человек видит двумя группами: чем модель считает (генерация) и каким получается
+# файл (вывод). Группу держим здесь, а не в каждом описании поля: новое поле без записи попадёт
+# в генерацию, а не потеряется, и весь список деления виден в одном месте.
+_GROUPS = {
+    "td": ("faces", "crease", "outfolder"),
+    "td-exact": ("mesh", "faces", "crease", "outfolder"),
+    "icon": ("bg", "edge", "despill", "edgecolor", "seam", "side", "folder"),
+}
+for _key, _out in _GROUPS.items():
+    for _d in FIELDS[_key]:
+        _d["g"] = "out" if _d["k"] in _out else "gen"
+for _d in FIELDS["icon-motion"]:      # общие с «по картинке» словари помечены выше своим циклом
+    _d.setdefault("g", "gen")
+
+
+def _mk_folder(raw, under):
+    """Папка, которую человек выбрал кнопкой: в Windows это обычное окно выбора папки.
+
+    Значки пишет ядро, а оно понимает только свою папку вывода - поэтому туда идёт имя
+    подпапки внутри вывода, а не путь с диском. Сетку пишет узел «Save 3D», и он принимает
+    путь настоящий, абсолютный, и кладёт файл прямо в него. Пусто = обычная папка программы.
+    None - человек прислал то, что принимать нельзя: в графе остаётся своё значение.
+    """
+    raw = str(raw or "").strip().strip('"').strip()
+    if not raw:
+        return ""
+    parts = [p for p in raw.replace("\\", "/").split("/") if p]
+    if under:
+        if os.path.isabs(raw) or ":" in raw or ".." in parts:
+            return None
+        return re.sub(r"[^\w\-. ]+", "-", "/".join(parts))[:80]
+    if os.path.isabs(raw) and os.path.isdir(os.path.dirname(os.path.normpath(raw))):
+        return os.path.normpath(raw)
+    return None
+
+
+def _mk_keep(graph, outputs):
+    """Копия графа, в которой осталось только то, что нужно выбранным выходным узлам.
+
+    Ядро считает все узлы, присланные в пуске, а не только те, что ведут к результату: без
+    этого «сделать один стикер» означало бы посчитать ещё и PNG-кадры с WEBP. Ссылка в API-
+    графе - это пара [узел, выход], и узлом считается только то, что есть среди ключей графа,
+    поэтому обычное число вроде [1024, 512] за ссылку не принимается.
+    """
+    keep, stack = set(), [str(o) for o in outputs]
+    while stack:
+        nid = stack.pop()
+        if nid in keep or nid not in graph:
+            continue
+        keep.add(nid)
+        for val in ((graph[nid].get("inputs") or {}).values()):
+            if (isinstance(val, list) and len(val) == 2 and isinstance(val[1], int)
+                    and str(val[0]) in graph):
+                stack.append(str(val[0]))
+    return {k: v for k, v in graph.items() if k in keep}
 
 
 def _mk_write(graph, nid, fld, val, label, fixes):
@@ -300,6 +378,16 @@ def _mk_set_fields(key, graph, got, fixes):
             for nid, fld in d["w"]:
                 _mk_write(graph, nid, fld, val, d["label"], fixes)
             continue
+        if d["t"] == "folder":
+            # папку человек берёт кнопкой из окна Windows, руками её не пишет: пустое значение
+            # означает «обычная папка», поэтому оно тоже записывается, а не игнорируется
+            val = _mk_folder(raw, d.get("under"))
+            if val is None:
+                fixes.append(d["label"] + ": папку не принял, писал в обычную")
+                continue
+            for nid, fld in d["w"]:
+                _mk_write(graph, nid, fld, val, d["label"], fixes)
+            continue
         if d["t"] == "bool":
             val = str(raw).lower() in ("1", "true", "yes", "on", "да")
         elif d["t"] == "int":
@@ -325,11 +413,16 @@ def _mk_set_fields(key, graph, got, fixes):
                 _mk_write(graph, nid, fld, random.randint(1, 9_000_000_000_000_000), d["label"], fixes)
 
 
-def _mk_fields_ui(key, graph):
+def _mk_fields_ui(key, graph, root_out="", tg=False):
     """Те же описания для страницы: с текущим значением из графа, чтобы человек видел, что
-    программа собирается отправить, а не общими словами."""
+    программа собирается отправить, а не общими словами. root_out - папка вывода ядра: она
+    нужна полю «папка», чтобы кнопка открывалась в нужном месте. tg - режим стикера: настройки,
+    которые стикер держит жёстко (размер, длительность, ускорение), человеку не показываем:
+    поле, которое ни на что не влияет, хуже, чем его отсутствие."""
     out = []
     for d in FIELDS.get(key, ()):
+        if tg and d["k"] in TG_HIDE:
+            continue
         nid, fld = (d["w"][0] if d.get("w") else (None, None))
         cur = ((graph.get(nid) or {}).get("inputs") or {}).get(fld) if nid else None
         if isinstance(cur, list):
@@ -355,11 +448,19 @@ def _mk_fields_ui(key, graph):
         elif d["t"] == "sel" and cur is not None:
             hit = next((o for o in d["opts"] if str(o[0]) == str(cur)), None)
             cur = hit[0] if hit else None
-        opts = [] if d["t"] in ("rand", "bool", "subject", "text") else \
+        opts = [] if d["t"] in ("rand", "bool", "subject", "text", "folder") else \
             [{"v": o[0], "label": o[1]} for o in d.get("opts") or ()]
-        out.append({"k": d["k"], "t": d["t"], "label": d["label"], "hint": d.get("hint", ""),
-                    "value": cur, "min": d.get("min"), "max": d.get("max"), "step": d.get("step"),
-                    "opts": opts})
+        item = {"k": d["k"], "t": d["t"], "label": d["label"], "hint": d.get("hint", ""),
+                "value": cur, "min": d.get("min"), "max": d.get("max"), "step": d.get("step"),
+                "opts": opts, "g": d.get("g", "gen")}
+        if d["t"] == "folder":
+            # кнопка открывается там, где папка сейчас и лежит; "under" говорит странице,
+            # что дальше этой границы выходить нельзя (значки пишет ядро)
+            item["under"] = str(root_out or "") if d.get("under") else ""
+            item["start"] = (os.path.dirname(str(cur)) if os.path.isabs(str(cur or ""))
+                             else str(root_out or ""))
+            item["def"] = str(cur or "")
+        out.append(item)
     return out
 
 
@@ -651,6 +752,10 @@ class MakerMixin:
         if mode not in (kind.get("modes") or {}):
             mode = _mk_default_mode(kind)
         mv = _mk_mode_view(kind, mode)
+        # чем заканчивается работа: значки или только стикер Telegram (у «3D» такого выбора нет)
+        outk = (req.query.get("out") or "").strip().lower()
+        if key != "icon" or outk not in ICON_OUTS:
+            outk = "icons"
         graph = self._maker_graph(kind, mv["graph"])
         if graph is None:
             return web.json_response({"error": "Файл графа не найден: " + mv["graph"]}, status=404)
@@ -678,11 +783,16 @@ class MakerMixin:
             "на середине графа, честнее не делает.")
         modes = [{"key": k, "title": v["title"], "what": v["what"], "pros": v["pros"], "cons": v["cons"],
                   "need": v.get("need", "")} for k, v in (kind.get("modes") or {}).items()]
+        _cr = self.comfy_root() or ""   # корень ядра: в его выводе живут значки, туда и ведём кнопку
         return web.json_response({
             "kind": key, "title": kind["title"], "note": note, "nodes": nodes, "models": models,
             "mode": mode, "modes": modes, "mode_files": extra,
+            "out": outk,
+            "outs": ([] if key != "icon" else
+                     [{"key": k, "title": v["title"], "what": v["what"]} for k, v in ICON_OUTS.items()]),
             "mode_note": (kind.get("modes") or {}).get(mode, {}).get("need", ""),
-            "fields": _mk_fields_ui(mv["fields"], graph),
+            "fields": _mk_fields_ui(mv["fields"], graph,
+                                    str(Path(_cr) / "ComfyUI" / "output") if _cr else "", outk == "tg"),
             "gb": round(sum(m["size"] for m in mv["models"]) / 1e9, 1)
                   + round(sum(f["gb"] for f in extra), 1),
             "own": sorted(own),
@@ -1031,6 +1141,9 @@ class MakerMixin:
         if mode not in (kind.get("modes") or {}):
             mode = _mk_default_mode(kind)
         mv = _mk_mode_view(kind, mode)
+        outk = (req.query.get("out") or "").strip().lower()
+        if key != "icon" or outk not in ICON_OUTS:
+            outk = "icons"
         bodies = await self._maker_bodies(req)
         fname, data = bodies.get("file") or ("", b"")
         if not data:
@@ -1089,14 +1202,27 @@ class MakerMixin:
             graph[save]["inputs"]["format"] = fmt
             # узел «Save 3D» понимает это поле как ПУТЬ, а не как подпапку вывода: с коротким
             # "3D" он писал сетку в рабочую папку ComfyUI (C:\...\ComfyUI_windows_portable\3D),
-            # где программа её не искала. Поэтому путь передаём настоящий, абсолютный
-            graph[save]["inputs"]["folder"] = str(Path(self.comfy_root()) / "ComfyUI" / "output" / kind["sub"])
+            # где программа её не искала. Поэтому путь передаём настоящий, абсолютный. Свою
+            # папку человек берёт кнопкой из окна Windows - если она есть, пишем её; копия файла
+            # всё равно ляжет в папку раздела, откуда её показывает окно просмотра.
+            mine = _mk_folder(str((got or {}).get("outfolder") or ""), None) if isinstance(got, dict) else ""
+            graph[save]["inputs"]["folder"] = mine or str(Path(self.comfy_root()) / "ComfyUI" / "output" / kind["sub"])
             # без этого узел считает сетку и НЕ пишет файл: в графе, пришедшем с чужой машины,
             # переключатель автосохранения был выключен (он для кнопки «сохранить» в ComfyUI),
             # и работа выглядела как успех без всякого результата
             graph[save]["inputs"]["autosave"] = True
             graph[save]["inputs"]["filename_prefix"] = "kadr-" + re.sub(r"[^\w\-]+", "-", str(req.query.get("name") or "model"))[:32]
+        if key == "icon" and outk == "tg":
+            # стикер Telegram: из графа вырезаем PNG-кадры, WEBP и mp4. Ядро считает ВСЁ, что
+            # ему прислали, а не только путь к результату, - иначе «один стикер» стоил бы
+            # человеку ровно столько же, сколько вся анимация. Длительность держим 3 секунды:
+            # дольше Telegram не берёт, а кадры сверх этого считались бы зря.
+            graph = _mk_keep(graph, TG_KEEP)
+            if "105:111" in graph:
+                graph["105:111"]["inputs"]["value"] = TG_SECONDS
+            fixes.append("стикер Telegram: считаем только WebM (512 px, до 256 КБ, до 3 секунд)")
         what = ("3D-модель из картинки (Trellis 2)" if key == "td"
+                else "Стикер Telegram" if outk == "tg"
                 else "Живой значок: движение из видео" if mode == "motion" else "Живой значок из картинки")
         meta = {"mode": "td" if key == "td" else "video", "seed": 0,
                 "prompt": (what + ("" if not fixes else " · " + "; ".join(fixes)))[:220], "len": 0,
