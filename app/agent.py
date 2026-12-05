@@ -169,6 +169,13 @@ class Skills:
     def active(self, chat_text, target="video"):
         if target in IMAGE_SKILLS:  # a picture prompt: only its own skill, the video skills would mislead the model
             return [s for s in self.list() if s["id"] == IMAGE_SKILLS[target]]
+        if target == "icon":
+            # значок - один короткий абзац, и правила режима (mode_rules) описывают его целиком:
+            # про первую строку, про integrated_multimodal_description и про петлю. Видео-скиллы
+            # здесь путают модель (они про SCENE, <Picture N> и длинные ролики - из-за этого
+            # сценарист и писал сцены вместо значка) и набивают запрос: замер 05.12 - 20 006
+            # знаков скиллов, 21 543 токена входа и 89 с только на чтение контекста
+            return []
         text = chat_text.lower()
         res = []
         for s in self.list():
