@@ -30,6 +30,7 @@ const VDF = {};     // kind -> ролик с движениями (нужен в
    и список настроек отдаёт: у режимов разные узлы, разные файлы и разные поля. */
 const MODE = {td: 'clean', icon: 'image'};
 let lastCheck = 0;  // когда готовность проверяли в последний раз
+const BOOT = {};  // kind -> таймер перепроверки, пока ядро поднимается
 const gb = n => (n / 1e9).toFixed(2).replace('.', ',') + ' ГБ';
 /* Окно «Сценарий» + «Промт» значков ставит общий модуль (js/ui/scenario.js), как во всех
    режимах: свои слова - в сценарий, в модель уходит промт. SCEN_GRAPH помнит, какой текст в
@@ -100,6 +101,18 @@ function paintState(kind, s) {
   /* Отдельной карточки «что нужно программе» в программе нет ни в одном режиме: есть небольшое
      не убираемое окно с информацией - одно замечание, что можно делать или чего не хватает,
      кнопки, откуда это взять, и полный список проверки под своей строкой. */
+  if (s.booting && !s.nodes_ready) {
+    /* Ядро ещё поднимается: узлы проверить нельзя, а сказать «не хватает узлов» - значит
+       соврать. Проверка пройдёт сама, как только ComfyUI ответит (см. BOOT и coreOnEvent). */
+    box.className = 'note mk-need';
+    return setHtml(box, `<div class="mk-need-in">
+        <b>Ядро ещё поднимается.</b>
+        <div class="hint">ComfyUI запускается - обычно около минуты. Узлы проверим сами, как только
+          он ответит; нажимать ничего не нужно.${s.models_ready ? '' : ' Файлы моделей видимы и сейчас: они на диске.'}</div>
+        <details><summary>Что именно проверяли: ${nodesNum} ${plu(nodesNum, ['узел', 'узла', 'узлов'])}, `
+          + `${filesNum} ${plu(filesNum, ['файл', 'файла', 'файлов'])}</summary><div class="mk-list">${list}</div></details>
+      </div>`);
+  }
   box.className = 'note mk-need' + (ready ? '' : ' warn');
   setHtml(box, `<div class="mk-need-in">
       <b>${ready ? `Всё на месте - можно делать ${kind === 'td' ? 'модель' : 'значок'}.` : esc(miss)}</b>
@@ -226,6 +239,9 @@ async function refresh(kind, quiet) {
   if (quiet && state[kind] && JSON.stringify(state[kind]) === JSON.stringify(s)) { lastCheck = Date.now(); return; }
   state[kind] = s;
   lastCheck = Date.now();
+  /* ядро поднимается - перепроверяемся сами каждые 4 с, пока оно не ответит */
+  clearTimeout(BOOT[kind]);
+  if (s.booting) BOOT[kind] = setTimeout(() => refresh(kind, true), 4000);
   paintState(kind, s);
   paintOuts(kind, s);
   paintFields(kind, s);
@@ -926,6 +942,8 @@ for (const kind of Object.keys(PAGE)) {
    деле). Заново проверяем: когда что-то докачалось, когда вернулись в окно программы и когда
    открыли страницу. Зовёт это models.js по window.tdReadyCheck по конце скачивания. */
 window.tdReadyCheck = () => { for (const k of Object.keys(PAGE)) refresh(k, true); };
+/* Ядро ответило: снимаем «ядро поднимается» и проверяем по-настоящему, без участия человека. */
+document.addEventListener('kadr:core-up', () => { for (const k of Object.keys(PAGE)) { state[k] = null; refresh(k); } });
 const recheck = () => { if (Date.now() - lastCheck > 15000) window.tdReadyCheck(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) recheck(); });
 window.addEventListener('focus', recheck);

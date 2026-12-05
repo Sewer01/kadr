@@ -17,7 +17,7 @@ class ModelsMixin:
 
     async def h_nodes(self, _req):
         try:
-            return web.json_response({"nodes": await self.nodes_status()})
+            return web.json_response({"nodes": await self.nodes_status(), "booting": self.core_booting()})
         except aiohttp.ClientError:
             return web.json_response({"error": "ComfyUI не отвечает"}, status=503)
 

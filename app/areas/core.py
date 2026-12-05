@@ -46,6 +46,7 @@ class CoreMixin:
         self.reflab = RefLabStore(REFLAB_DIR)   # Студия референсов: наборы ракурсов человека и история работ
         self.output_dir = None
         self.comfy_online = False
+        self._core_want_at = time.monotonic()   # с какого момента мы поднимаем своё ядро
         self._relay_ok = None  # does this ComfyUI know the RelayVSR nodes (cached, see relay_ready)
         self._relay_at = 0.0
         self.token = uuid.uuid4().hex   # the key of this session: only our own window may ask the server to act
@@ -246,6 +247,38 @@ class CoreMixin:
             except Exception:
                 await asyncio.sleep(2)
         raise RuntimeError("ComfyUI долго не отвечает:\n" + (self.process.log_tail() if self.process else ""))
+
+    def core_booting(self):
+        """Мы поднимаем своё ядро, а оно ещё не ответило: проверять узлы рано.
+
+        Проверки модулей бегут сразу при открытии программы, ядро стартует около минуты, и
+        человек успевал увидеть «Не хватает: 2 узла · ComfyUI не ответил» там, где ничего не
+        успели проверить. Мёртвое ядро - не «поднимается»: тогда проверки идут как раньше."""
+        if self.comfy_online:
+            return False
+        mine = self.config.get("engine") == "managed" and self.config.get("setup_done") and not self.comfy_override
+        if not mine:
+            return False
+        if self.process:
+            return bool(self.process.alive())
+        return time.monotonic() - self._core_want_at < 120   # ещё не успели запустить: докачиваем узлы
+
+    async def core_wait(self, grace=4.0):
+        """Подождать ответа ядра перед проверкой узлов; True - ядро отвечает.
+
+        Долго здесь не ждём: страница не должна висеть минуту. Долгое ожидание - это состояние
+        «ядро поднимается» плюс перепроверка, когда ComfyUI ответит (см. core_booting и UI)."""
+        if self.comfy_online:
+            return True
+        if not self.core_booting():
+            return False
+        loop = asyncio.get_running_loop()
+        end = loop.time() + grace
+        while loop.time() < end:
+            await asyncio.sleep(0.5)
+            if self.comfy_online:
+                return True
+        return self.comfy_online
 
     async def resolve_models(self):
         """Match the chosen model files against what ComfyUI sees (any subfolder)."""
@@ -478,19 +511,22 @@ class CoreMixin:
 
     async def nodes_status(self):
         """Which custom nodes the chosen sections need, and whether this ComfyUI knows them."""
+        await self.core_wait()
         modes = set(self.modes())
         out = []
         for c in catalog.NODE_CHECKS:
             used = [m for m in c["modes"] if m in modes]
             if not used:
                 continue
-            have = True
+            have, answered = True, True
             for cls in c["classes"]:
                 try:
                     status, data = await self.comfy_json("GET", f"/object_info/{cls}", timeout=aiohttp.ClientTimeout(total=8))
                     have = have and status == 200 and isinstance(data, dict) and cls in data
                 except Exception:
-                    have = False
+                    answered = False
+            if not answered and have:
+                have = None   # не «узла нет», а «не проверили»: ядро молчало
             repo = catalog.node_repo(c["pack"])
             out.append({"pack": c["pack"], "have": have, "optional": c["optional"], "why": c["why"], "modes": used,
                         "url": f"https://github.com/{repo}"})
@@ -506,14 +542,16 @@ class CoreMixin:
         now = time.monotonic()
         if self._relay_ok is not None and now - self._relay_at < 60:
             return self._relay_ok
-        ok = True
+        await self.core_wait()
+        ok, answered = True, True
         for cls in catalog.RELAY_CLASSES:
             try:
                 status, data = await self.comfy_json("GET", f"/object_info/{cls}", timeout=aiohttp.ClientTimeout(total=8))
                 ok = ok and status == 200 and isinstance(data, dict) and cls in data
             except Exception:
-                ok = False
-        self._relay_ok, self._relay_at = ok, now
+                ok, answered = False, False
+        if answered:   # «ядро молчало» кэшировать нельзя: минуту после подъёма узлы есть, а режим
+            self._relay_ok, self._relay_at = ok, now   # считал бы, что их нет
         return ok
 
     def note_error(self, text):

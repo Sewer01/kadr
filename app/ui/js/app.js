@@ -120,7 +120,13 @@ function connectEvents() {
   ws.onmessage = e => {
     if (typeof e.data !== 'string') { const rj = QUEUE.find(x => x.state === 'running'); if (rj) rj.lastEv = performance.now(); previewHandlers.forEach(f => f(e.data)); return; }
     const m = JSON.parse(e.data);
-    if (m.type === 'engine') { setEngine(m.online); if (m.online) loadStatus(); return; }
+    if (m.type === 'engine') {
+      setEngine(m.online);
+      /* ядро ответило: страницы, которые ждали запуска, перепроверяют себя сами */
+      if (m.online) document.dispatchEvent(new CustomEvent('kadr:core-up'));
+      if (m.online) loadStatus();
+      return;
+    }
     if (m.type === 'notice') { toast(m.text); return; }
     if (m.type === 'setup') { onSetupEvent(m); return; }
     if (m.type === 'agent_setup') { onAgentSetup(m); return; }

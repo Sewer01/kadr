@@ -548,15 +548,20 @@ export async function loadNodes() {
   if (card.hidden) return;
   let r; try { r = await (await fetch('/api/nodes')).json(); } catch { return; }
   const list = r.nodes || [];
+  /* have === null - ядро молчало, узла не касались: не писать человеку «нет», когда не проверяли */
+  const okish = n => !!n.have || n.have === null;
   $('#mdNodes').innerHTML = list.map(n => `<div class="m"><b>${esc(n.pack)}<small>${esc(n.why)}${n.optional ? ' · необязательно' : ''}</small></b>
-    <span class="hint" style="font-family:var(--mono);font-size:11px;word-break:break-all">${n.have ? '' : esc(n.url)}</span>
-    ${n.have ? '<span class="st ok">, есть</span>' : n.optional ? '<span class="st opt">нет</span>' : '<span class="st miss">нет</span>'}
-    ${n.have ? '' : `<button class="btn mini" type="button" data-copyurl="${esc(n.url)}">Скопировать ссылку</button>`}</div>`).join('')
+    <span class="hint" style="font-family:var(--mono);font-size:11px;word-break:break-all">${okish(n) ? '' : esc(n.url)}</span>
+    ${n.have ? '<span class="st ok">, есть</span>' : n.have === null ? '<span class="st opt">не проверено</span>'
+      : n.optional ? '<span class="st opt">нет</span>' : '<span class="st miss">нет</span>'}
+    ${okish(n) ? '' : `<button class="btn mini" type="button" data-copyurl="${esc(n.url)}">Скопировать ссылку</button>`}</div>`).join('')
     || '<span class="hint">Для выбранных разделов особые ноды не нужны.</span>';
-  $('#mdNodesNote').hidden = list.every(n => n.have);
-  if (!list.every(n => n.have || n.optional)) card.classList.remove('collapsed');   // a missing node must be seen
+  $('#mdNodesNote').hidden = list.every(okish);
+  if (!list.every(n => okish(n) || n.optional)) card.classList.remove('collapsed');   // a missing node must be seen
 }
 $('#mdNodesRe').onclick = loadNodes;
+/* своё ComfyUI поднялось после молчания: список был «не проверено» - перечитываем сами */
+document.addEventListener('kadr:core-up', () => { const c = $('#mdNodesCard'); if (c && !c.hidden) loadNodes(); });
 $('#mdNodes').addEventListener('click', e => {
   const b = e.target.closest('[data-copyurl]'); if (!b) return;
   copyText(b.dataset.copyurl, 'Ссылка скопирована');

@@ -784,6 +784,7 @@ class MakerMixin:
 
     async def _maker_nodes(self, classes):
         """Есть ли нужные узлы в движке: True/False, None - движок не ответил."""
+        await self.core_wait()
         out = []
         for cls in classes:
             try:
@@ -874,7 +875,9 @@ class MakerMixin:
                       for p in mv["packs"]],
             "can_make": kind["make"], "nodes_ready": bool(nodes) and all(n["have"] for n in nodes),
             "models_ready": all(m["have"] for m in models) and all(f["have"] for f in extra),
-            "unknown": any(n["have"] is None for n in nodes) or any(f["have"] is None for f in extra)})
+            "unknown": any(n["have"] is None for n in nodes) or any(f["have"] is None for f in extra),
+            # ядро ещё поднимается: узлы не проверяли, и «не хватает» было бы неправдой
+            "booting": self.core_booting()})
 
     def _mk_refs_files(self):
         """Файлы, без которых «повтор движений из видео» не считается.

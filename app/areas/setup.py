@@ -122,7 +122,7 @@ class SetupMixin:
         self.config.update(engine="external", comfy_url=url, setup_done=True, choice=catalog.DEFAULT_CHOICE, modes=modes)
         names, missing = await self.resolve_models()
         try:
-            nodes = [n["pack"] for n in await self.nodes_status() if not n["have"] and not n["optional"]]
+            nodes = [n["pack"] for n in await self.nodes_status() if n["have"] is False and not n["optional"]]
         except Exception:
             nodes = []
         return web.json_response({"ok": True, "version": stats["system"].get("comfyui_version"), "url": url, "ws_ok": ws_ok,
