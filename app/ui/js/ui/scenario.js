@@ -831,6 +831,10 @@ export async function applyRefReport(root2, entries, final) {
 export async function sendPrompt(blk, to) {
   const { AG, IMG, RM } = views;   // разделы к этому моменту объявили себя в реестре
   let prompt = $('pre', blk).textContent;
+  /* Режимы со своим окном «Промт» и без страницы в RM («3D», «2D анимация») принимают весь
+     текст целиком: файлы уже лежат в самом разделе, перекладывать их некуда. Прежний путь
+     обращался к RM[to], у таких режимов его нет - ответ падал, и человек не получал ничего. */
+  if (scenarioWindowOf(to) && !studioCaps(to).scenes) { putScenario(to, prompt); return; }
   // pictures of a reopened chat exist only as data URLs; turn them back into files
   const toFile = (u, i) => { const [h, b] = u.split(','); const bin = atob(b); const a = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) a[k] = bin.charCodeAt(k); return new File([a], `picture${i + 1}.jpg`, { type: h.slice(5, h.indexOf(';')) }); };
   const own = m => (m.files && m.files.length ? m.files

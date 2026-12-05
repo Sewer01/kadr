@@ -178,7 +178,7 @@ export async function agGenerate(btn, gen) {
       : gen.again
         // правка - реплика в тот же разговор: без этого вступления модель видит в поле
         // полный текст сценария с пометками и пишет его заново, а не правит свой ответ
-        ? 'Это правка сценария из твоего последнего ответа в этом разговоре. Не пиши новый сценарий и не переделывай то, о чём не просят: возьми свой последний ответ, внеси в него ровно то, о чём просят ниже, и верни ВЕСЬ сценарий целиком - с теми же заголовками SCENE N, той же длительностью и всеми тегами (<Picture N>, <Video N>, <Audio N>). Программа могла переложить файлы после твоего прошлого ответа: бери теги из списка РЕАЛЬНЫХ ТЕГОВ в правилах, а не из своей прошлой реплики, если они расходятся.\n\n'
+        ? (gen.againInstruction || 'Это правка сценария из твоего последнего ответа в этом разговоре. Не пиши новый сценарий и не переделывай то, о чём не просят: возьми свой последний ответ, внеси в него ровно то, о чём просят ниже, и верни ВЕСЬ сценарий целиком - с теми же заголовками SCENE N, той же длительностью и всеми тегами (<Picture N>, <Video N>, <Audio N>). Программа могла переложить файлы после твоего прошлого ответа: бери теги из списка РЕАЛЬНЫХ ТЕГОВ в правилах, а не из своей прошлой реплики, если они расходятся.\n\n')
         : gen.scenes
         // a scene sheet is one document: the answer has to come back with the same headings, or the
         // texts would not know which card they belong to
@@ -555,7 +555,9 @@ export function agCtx() {
     ? `Берём ${V.dur} с — столько стоит на странице «Видео» (меняется там же). Картинки в чате: ${n} — первая станет первым кадром, вторая последним.`
     : AG.target === 'lipsync'
       ? `Длина видео = длине аудио${L.dur0 ? ` (${L.len().toFixed(1)} с)` : ''}. Изображения в чате: ${n} — станут референсами Picture 1, 2…`
-      : `Берём ${RM[AG.target].S.dur} с — столько стоит на странице «${{ refs: 'Видеостудия', actor: 'Актёр', action: 'Экшн-видео', actionsc: 'Экшн фильм' }[AG.target]}» (меняется там же). Картинки в чате: ${n} — станут Picture 1, 2…`) + agVidNote();
+      : AG.target === 'icon'
+        ? `Значок из одной картинки: один герой, одно законченное движение, которое возвращается в исходную позу, ровный фон под вырезание. Картинки в чате: ${n} — на первой и есть герой, с неё и пишем.`
+        : `Берём ${RM[AG.target].S.dur} с — столько стоит на странице «${{ refs: 'Видеостудия', actor: 'Актёр', action: 'Экшн-видео', actionsc: 'Экшн фильм' }[AG.target]}» (меняется там же). Картинки в чате: ${n} — станут Picture 1, 2…`) + agVidNote();
 }
 export function mdLite(s) {
   /* Ответ без ограждения «```» режется на абзацы. Модель ставит между сценами ОДИНОКИЙ
@@ -1017,7 +1019,10 @@ export async function agSend() {
   window._agNote = 'Сценарист: думаю…';   // по этой метке программа даёт сигнал по окончании и подсказку на значке: работа видна из любого окна
   // «Правка картинки» делается и на Qwen, и на FLUX klein, а теги картинок у них разные: сценаристу нужен движок раздела
   const qwBtn = $('.qw-eng button.on', $('#view-qwen'));
-  const ctx = { cont: studioCaps(AG.target).baseVideo && (AG.att.some(a => a.frame) || !!((RM[AG.target] || {}).root || {})._src) ? 1 : 0, model: AG.target === 'qwen' ? ((qwBtn && qwBtn.dataset.e) || 'qwen') : (AG.storyFrames && AG.storyModel === 'krea' ? 'flux' : AG.storyModel), frames: AG.target === 'story' && AG.storyFrames, duration: AG_IMG.includes(AG.target) ? null : AG.target === 'video' ? V.dur : AG.target === 'lipsync' ? (L.dur0 ? L.len() : null) : RM[AG.target].S.dur };
+  /* у значка своей страницы с ползунком длины нет: её держат настройки «2D анимации». "
+     RM['icon'] отсутствует, и чтение .S роняло отправку ещё до вопроса модели - ответ
+     не долетал до раздела, а человек видел только «Не вышло» */
+  const ctx = { cont: studioCaps(AG.target).baseVideo && (AG.att.some(a => a.frame) || !!((RM[AG.target] || {}).root || {})._src) ? 1 : 0, model: AG.target === 'qwen' ? ((qwBtn && qwBtn.dataset.e) || 'qwen') : (AG.storyFrames && AG.storyModel === 'krea' ? 'flux' : AG.storyModel), frames: AG.target === 'story' && AG.storyFrames, duration: AG_IMG.includes(AG.target) ? null : AG.target === 'video' ? V.dur : AG.target === 'lipsync' ? (L.dur0 ? L.len() : null) : AG.target === 'icon' ? null : RM[AG.target].S.dur };
   if (AG.target === 'actor') ctx.voice = RM.actor.voice() ? 1 : 0;
   /* Состояние звука и длины сцен берутся из окна того режима, для которого пишут,
      а не из окна Студии: иначе сценаристу про другую сценную студию рассказывали
