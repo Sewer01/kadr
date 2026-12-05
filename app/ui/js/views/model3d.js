@@ -489,10 +489,14 @@ const fieldHtml = f => {
     return {pair: !!pair, html: `<div class="mk-cell" data-row="${f.k}">${lab(at)}${inner}`
       + (h ? `<div class="hint">${esc(h)}</div>` : '') + '</div>'};
   };
-  const inline = inner => ({pair: false,
-    html: `<div class="mk-cell mk-in" data-row="${f.k}"><span class="mk-l">${esc(f.label)}</span>${inner}</div>`});
-  /* две кнопки без пояснения - в одну строку; с пояснением - общим блоком */
-  const pair2 = (opts, cur, at) => (hint ? block(pickHtml(f, opts, cur), at) : inline(pickHtml(f, opts, cur, true)));
+  const inline = (inner, note) => ({pair: false,
+    html: `<div class="mk-cell mk-in" data-row="${f.k}"><span class="mk-l">${esc(f.label)}</span>${inner}`
+      + (note ? `<div class="hint mk-note">${esc(note)}</div>` : '') + '</div>'});
+  /* Подпись и кнопки в одну строку - как «В этой сцене: поёт / танцует»: короткое значение
+     не нуждается в поясе на всю ширину, а пояснение встаёт под строку. Сейчас так живут
+     «Да/Нет» и короткие выборы в три кнопки («формат файла», «какой цвет с края»). */
+  const short = opts => opts.length <= 4 && opts.every(o => !tailOf(o.label) && headOf(o.label).length <= 12);
+  const pair2 = (opts, cur) => inline(pickHtml(f, opts, cur, true), hint);
 
   if (f.t === 'rand') {
     /* как Seed во всех режимах: две кнопки с пояснением внутри, а пояснение под ними
@@ -502,11 +506,11 @@ const fieldHtml = f => {
     return {pair: false, html: `<div class="mk-cell" data-row="${f.k}">
         ${lab(v ? 'Случайный' : 'Фиксированный')}${pickHtml(f, o, v ? '1' : '0')}</div>`};
   }
-  if (f.t === 'bool') return pair2([{v: '1', label: 'Да'}, {v: '0', label: 'Нет'}], v ? '1' : '0', v ? 'Да' : 'Нет');
+  if (f.t === 'bool') return pair2([{v: '1', label: 'Да'}, {v: '0', label: 'Нет'}], v ? '1' : '0');
   if (f.t === 'sel' || f.t === 'preset') {
     const opts = f.opts || [];
     const at = headOf((opts.find(o => String(o.v) === String(v)) || {}).label);
-    return (!hint && opts.length === 2) ? pair2(opts, v, at) : block(pickHtml(f, opts, v), at);
+    return short(opts) ? pair2(opts, v) : block(pickHtml(f, opts, v), at);
   }
   /* «кто в кадре и что делает» обычно живёт в общем окне «Сценарий»; это поле остаётся запасным
      на случай, если то окно не построилось, - текст и тогда должен редактироваться */
@@ -846,7 +850,7 @@ const card = kind => {
           <div id="${p.view}-fields"><div class="hint">Настройки появятся, когда программа прочитает граф.</div></div></div>
         <div class="card"><div class="card-h"><h3><span class="n">${icon ? 5 : 4}</span>Параметры вывода</h3>
           <span class="hint">каким получается файл</span></div>
-          ${kind === 'td' ? `<div class="mk-cell" data-row="fmt"><div class="mk-l" title="в каком файле отдать сетку в Blender или печатнику">Формат файла</div>
+          ${kind === 'td' ? `<div class="mk-cell mk-in" data-row="fmt"><span class="mk-l" title="в каком файле отдать сетку в Blender или печатнику">Формат файла</span>
               <div class="chips" id="${p.view}-fmt" data-v="glb">
                 <button type="button" class="chip on" data-v="glb">glb</button>
                 <button type="button" class="chip" data-v="obj">obj</button>

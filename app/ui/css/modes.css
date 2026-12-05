@@ -677,6 +677,9 @@
 .mk-cell{min-width:0;margin:0 0 12px}
 .mk-cell.mk-in{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 9px}
 .mk-cell.mk-in .mk-l{font-size:12.5px;color:var(--muted);font-weight:600}
+/* пилюли в строке с подписью: высота как у «поёт / танцует», а не плашка в 46 px */
+.mk-in .chip{padding:5px 12px;border-radius:999px;line-height:18px;font-size:13px;gap:6px}
+.mk-in .mk-note{flex:1 0 100%;margin-top:3px}
 .mk-cell.mk-wide .mk-c{align-items:flex-start}
 .mk-l{min-width:0;font-size:13px;display:flex;gap:7px;flex-wrap:wrap}
 .mk-l span,.mk-cell.mk-in .mk-l span{color:var(--dim);font-variant-numeric:tabular-nums}
