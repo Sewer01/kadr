@@ -3,7 +3,7 @@ import { $, $$, GB, ICON_AUD, ICON_IMG, ICON_VID, confirmBox, copyText, foldSlot
 import { REF_HINT, STUDIO_CAPS, studioCaps } from '../core/modes.js';
 import { LIB, MEM, QUEUE, abuf, audioName, byId, memFile, memSave, openId, openItem, registerViews, setClipAudio, setUpJob, views } from '../core/state.js';
 import { goTo, onNav } from '../core/tabs.js';
-import { AudioRow, AudioTrimmer, VideoTrimmer, actx, wavSlice, setActx } from '../ui/audio.js';
+import { AudioRow, AudioTrimmer, VideoTrimmer, actx, boundsOf, wavSlice, setActx } from '../ui/audio.js';
 import { ASPECTS, QUALITY, QUALITY_ALL, loraForm, mountLoras, paramsCard, r32, resFor, seedForm, sizeForm, useSeed } from '../ui/params.js';
 import { previewPanel } from '../ui/preview.js';
 import { audioTokens, ownWords, scenarioResolvers, scenarioSheetResolvers, scenarioTagRow, scenarioWindow, sceneAudioPlan, stripSceneTags, studioTagSet } from '../ui/scenario.js';
@@ -1735,6 +1735,9 @@ export function makeRefMode(cfg) {
           ? 'трек ' + mmss(st + from) + '-' + mmss(st + to) : '';
       });
       root._audioSpans = spans;
+      /* Секунды сцен, как их выбрал человек (без округления под кадры): по этой сумме
+         «Сохранить общее время клипа» понимает, сколько сцена только что забрала или отдала. */
+      root._clipSec = all.reduce((q, c) => q + (+$('input[type=range]', c).value || 0), 0);
       const t = total(); $('.lm-total', root).textContent = `≈ ${Math.round(t)} с в итоге`; S.dur = Math.round(t);
       const dur = root._adur;
       const w = $('.lm-warn', root); if (w) { w.hidden = !(own && dur && st + t > dur + 0.5); w.textContent = `Аудио короче, чем нужно: ролик на ${Math.round(t)} с, а от выбранного места в треке осталось ${Math.max(0, Math.round(dur - st))} с. Сократите сцены или начните трек раньше.`; }
@@ -2026,6 +2029,30 @@ export function makeRefMode(cfg) {
       }
       while (sc.length > 1 && sum() - sc[sc.length - 1].sec >= W) sc.pop();
       return sc;
+    };
+    /* «Сохранить общее время клипа»: правка одной сцены не меняет длины клипа - разница
+       перетекает в сцены, идущие следом. Уперлась в свой предел (15 с, или 25 с с флагом
+       «25 с») - секунды идут дальше по порядку; если и последние не берут, остаток
+       показывается честно. Порядок сцен и их тексты не меняются. */
+    const cascadeFrom = idx => {
+      const cards = $$('.sc', root), rgs = cards.map(cc => $('input[type=range]', cc)).filter(Boolean);
+      if (idx < 0 || rgs.length < 2 || !root._clipSec) return;
+      const now = rgs.reduce((q, r) => q + (+r.value || 0), 0);
+      let need = Math.round(now - root._clipSec);   // > 0: правка добавила секунд - следующие отдают; < 0: принимают
+      if (!need) return;
+      for (let i = idx + 1; i < rgs.length && need !== 0; i++) {
+        const cc = cards[i], r = rgs[i], v = +r.value || 0;
+        if (need > 0) {
+          const take = Math.min(need, Math.max(0, v - 3));
+          if (take > 0) { r.value = v - take; need -= take; }
+        } else {
+          if (+r.max < 25 && v - need > 15) window.sceneLongOn(cc, true);   // длиннее 15 сцена умеет только со своим флагом
+          const cap = window.sceneCap(cc), give = Math.min(-need, Math.max(0, cap - v));
+          if (give > 0) { r.value = v + give; need += give; }
+        }
+      }
+      root._cascadeMoved = true;
+      root._cascadeLeft = Math.abs(need);
     };
     root._setScenes = list => {   // from the agent: replace all scenes
       if (!list.length) return 0;
@@ -3287,10 +3314,30 @@ export function makeRefMode(cfg) {
           toast('Цепочка остановлена: вы меняли сцену. Продолжить - кнопкой «Сделать все сцены» (она пойдёт с первой '
                 + 'сцены) или «Сделать эту сцену» под её текстом.');
         }
+        /* «Сохранить общее время клипа» (флаг в ряду «Сцены»): соседние сцены догоняют
+           правку ДО пересчёта - иначе лента и «≈ N с» посчитали бы промежуточное состояние,
+           где клип стал длиннее самого себя. */
+        if (cfg.clipScenes && typeof lim !== 'undefined' && lim.keep) cascadeFrom($$('.sc', root).indexOf(c));
         recount();
       };
       $('input[type=range]', c).oninput = onDur;
-      /* The cross in the header emptied the text, and the labelled button under the field did the
+      /* Границы сцен сдвинулись - слова участков слушались для старых. Окна в подписях
+           правим по новым границам (карточка не должна врать), а переслушивать слова сами
+           не зовём: это минуты работы на каждое движение ползунка. */
+      $('input[type=range]', c).addEventListener('change', () => {
+        if (!(cfg.clipScenes && typeof lim !== 'undefined' && lim.keep) || !root._cascadeMoved) return;
+        root._cascadeMoved = false;
+        const sp = root._audioSpans || [], cards = $$('.sc', root);
+        (root._scSegs || []).forEach((g, j) => {
+          if (!sp[j]) return;
+          g.a = sp[j][0]; g.b = sp[j][1]; g.sec = Math.round(sp[j][1] - sp[j][0]);
+          const cc = cards[j];
+          if (cc && cc._segWords) { cc._segWords.a = g.a; cc._segWords.b = g.b; cc._paintSegWords?.(); }
+        });
+        toast(root._cascadeLeft
+          ? 'Общее время не удержалось: ' + root._cascadeLeft + ' с некуда переложить - сцены после этой упёрлись в свой предел.'
+          : 'Общее время клипа сохранено: секунды переложились на сцены после этой. Слова участков слушались для старых границ - переслушать их кнопкой «Сцены по треку».');
+      });      /* The cross in the header emptied the text, and the labelled button under the field did the
          same: two controls for one thing, one of them silent. The cross is gone, the button stayed -
          in the row under the field, on one level with the other buttons of the field. A scene is
          still removable: its cross on the ribbon above takes the card out. */
@@ -3894,6 +3941,26 @@ export function makeRefMode(cfg) {
       cap.textContent = 'сцен не больше · максимум ' + SCENES_MAX;
       box.append(document.createTextNode('Сцена от '), sMin, document.createTextNode(' до '), sMax,
         document.createTextNode(' секунд · Кол-во сцен '), sCnt, sNum, cap);
+      /* Флаг только в клипе: там длина задаётся треком, и лишняя секунда в сцене - это дырка
+         в музыке. В других режимах общая длина ни к чему не привязана, и перекладывать
+         секунды между сценами незачем. */
+      if (cfg.clipScenes) {
+        const kl = document.createElement('label');
+        kl.className = 'hint sr-keeptotal';
+        kl.style.cssText = 'display:inline-flex;gap:6px;align-items:center;margin-left:10px;white-space:nowrap';
+        const kc = document.createElement('input');
+        kc.type = 'checkbox'; kc.className = 'sr-keeptotal-c'; kc.checked = !!lim.keep;
+        kc.title = 'Правите одну сцену - клип остаётся той же длины: разница перекладывается на сцены, идущие следом. '
+          + 'Если сцена упёрлась в свой предел (15 с, или 25 с с флагом «25 с»), секунды идут дальше по порядку.';
+        kl.append(kc, document.createTextNode(' Сохранить общее время клипа'));
+        box.append(kl);
+        kc.addEventListener('change', () => {
+          lim.keep = kc.checked;
+          try { localStorage.setItem('h3-scene-limits-' + cfg.mode, JSON.stringify(lim)); } catch (e) { }
+          toast(kc.checked ? 'Длина клипа держится: секунды перекладываются на следующие сцены.'
+            : 'Длина клипа больше не держится: каждая сцена живёт своими секундами.');
+        });
+      }
       const showNum = () => { sNum.hidden = cap.hidden = lim.how !== 'man'; };
       limRow.append(box);
       showNum();
@@ -4067,6 +4134,14 @@ export function makeRefMode(cfg) {
         bPlan.textContent = 'Сцены по треку';
         bPlan.title = 'Кусок трека (или весь трек) режется на участки по вашим границам длительности; слова каждого участка распознаются и ложатся в поле текста песни на карточке сцены - их можно править руками. Сцены выходят ровно на длительность участка; Сценарист слов песни не видит.';
         const bPlanTip = bPlan.title;
+        /* Вторая кнопка режет трек не равными кусками, а по красным линиям человека: там,
+           где он поставил маркер, сцена и начинается. Всё остальное - слова участков,
+           раскладка ответа, основа текста - общие, поэтому кнопка только меняет способ
+           задать границы (clipPlanAndHeard(1)). */
+        const bCuts = document.createElement('button');
+        bCuts.className = 'btn mini'; bCuts.type = 'button';
+        bCuts.textContent = 'Сцены по маркерам';
+        bCuts.title = 'Сцены режутся по красным линиям, которые вы поставили на волне в карточке «Аудио»: начало сцены ровно на линии. Кусок длиннее 25 секунд делится внутри себя равными частями - дальше модель в сцену не смотрит. Слова каждого участка распознаются и ложатся в поле текста песни на карточке сцены.';
         /* Карточных флагов пения в клипе больше нет: их ключи («h3-clip-singwords-…» и
            «h3-clip-read-…») не читаются и не пишутся, ряд с ними не собирается; в старых
            проектах эти ключи просто лежат в памяти и больше ни на что не влияют. Слова
@@ -4130,6 +4205,11 @@ export function makeRefMode(cfg) {
         const cvHint = document.createElement('div');
         cvHint.className = 'hint cl-wave-hint';
         root._clSel = null; root._clPeaks = null;
+        /* Метка (жёлтая) и маркеры (красные) живут на этой волне: в большом клипе прибора
+           AudioTrimmer нет, трек лежит в ряду Audio 1, а разметку человек хочет ставить
+           там, где видит трек. Время здесь - секунды трека, те же, что и у выделения,
+           поэтому сцены встанут ровно туда, где стоит линия. */
+        root._clMark = null; root._clMarks = [];
         const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
         const drawWave = () => {
           const g = cv.getContext('2d'); if (!g) return;
@@ -4149,23 +4229,75 @@ export function makeRefMode(cfg) {
             g.fillStyle = 'rgba(120,170,255,.28)';
             g.fillRect(Math.min(x0, x1), 0, Math.abs(x1 - x0), H);
           }
+          /* Метка и маркеры рисуются поверх: метка - жёлтая (куда встанет следующий
+             маркер), маркеры - тонкие красные (начала будущих сцен). */
+          const px = t => Math.round(W * t / (root._scTrack || 1));
+          (root._clMarks || []).forEach(t => { g.fillStyle = '#ff5a6a'; g.fillRect(px(t) - 1, 0, 2, H); });
+          if (root._clMark != null) { g.fillStyle = '#ffd23f'; g.fillRect(px(root._clMark) - 1, 0, 2, H); }
         };
         const waveHint = () => {
           const sel = root._clSel;
           cvHint.textContent = sel
             ? 'Выделен кусок ' + fmt(sel[0]) + '–' + fmt(sel[1]) + ' (двойной щелчок - снять); сцены считаются по нему'
-            : 'Волна трека: тяните мышью, чтобы выделить кусок; двойной щелчок снимает выделение.';
+            : 'Волна трека: тяните мышью, чтобы выделить кусок; двойной щелчок снимает выделение. Клик без протяжки ставит жёлтую метку.';
         };
+        /* Ряд разметки под волной: клик ставит метку, кнопка превращает её в маркер.
+           Счётчик показывает, сколько сцен выйдет, - человек видит результат ещё до
+           кнопки «Сцены по маркерам». */
+        const mRow = document.createElement('div');
+        mRow.className = 'row cl-markrow';
+        mRow.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px';
+        const bMark = document.createElement('button');
+        bMark.className = 'btn mini'; bMark.type = 'button';
+        bMark.textContent = '⚑ Маркер здесь';
+        bMark.title = 'Ставит красную линию ровно на жёлтую метку: с этой секунды начнётся следующая сцена. Кусок трека длиннее 25 секунд делится равными частями - начало всё равно остаётся на линии.';
+        const bClr = document.createElement('button');
+        bClr.className = 'btn mini'; bClr.type = 'button';
+        bClr.textContent = 'Убрать все маркеры';
+        bClr.title = 'Снимает все красные линии; жёлтая метка остаётся на месте.';
+        const mInfo = document.createElement('span');
+        mInfo.className = 'hint'; mInfo.style.cssText = 'font-size:12px';
+        mRow.append(bMark, bClr, mInfo);
+        const paintMarks = () => {
+          const n = (root._clMarks || []).length;
+          bMark.disabled = root._clMark == null || !root._clPeaks;
+          bClr.disabled = !n;
+          mInfo.textContent = n
+            ? 'маркеров: ' + n + ' · сцен по ним выйдет ' + (n + 1) + ' (кусок длиннее 25 с делится равными частями)'
+            : root._clMark != null
+              ? 'метка на ' + fmt(root._clMark) + ' · «⚑ Маркер здесь» поставит сюда красную линию'
+              : 'клик по волне (без протяжки) ставит жёлтую метку';
+          drawWave();
+        };
+        bMark.onclick = () => {
+          if (root._clMark == null) return;
+          const t = root._clMark;
+          root._clMarks = [...(root._clMarks || []).filter(x => Math.abs(x - t) > 1), t].sort((a, b) => a - b);
+          paintMarks();
+        };
+        bClr.onclick = () => { root._clMarks = []; paintMarks(); };
         let dragging = null;
+        let pressX = null, prevSel = null;   // клик без протяжки - метка, протяжка - выделение куска
         const at = ev => {
           const r = cv.getBoundingClientRect();
           const x = Math.min(1, Math.max(0, (ev.clientX - r.left) / Math.max(1, r.width)));
           return Math.round(x * (root._scTrack || 0));
         };
-        cv.addEventListener('mousedown', ev => { if (!root._clPeaks) return; dragging = at(ev); root._clSel = [dragging, dragging]; drawWave(); });
+        cv.addEventListener('mousedown', ev => {
+          if (!root._clPeaks) return;
+          pressX = ev.clientX; prevSel = root._clSel;
+          dragging = at(ev); root._clSel = [dragging, dragging]; drawWave();
+        });
         cv.addEventListener('mousemove', ev => { if (dragging === null) return; root._clSel = [dragging, at(ev)]; drawWave(); waveHint(); });
         cv.addEventListener('mouseup', ev => {
           if (dragging === null) return;
+          /* Клик (рука не сдвинулась) - это метка, а не пустое выделение: раньше клик
+             только снимал выделение, и место для маркера приходилось искать протяжкой. */
+          if (pressX != null && Math.abs(ev.clientX - pressX) <= 3) {
+            dragging = null; pressX = null; root._clSel = prevSel;
+            root._clMark = at(ev); paintMarks(); return;
+          }
+          pressX = null;
           const b = at(ev);
           root._clSel = Math.abs(b - dragging) < 2 ? null : [Math.min(dragging, b), Math.max(dragging, b)];
           dragging = null; drawWave(); waveHint();
@@ -4173,10 +4305,10 @@ export function makeRefMode(cfg) {
         cv.addEventListener('dblclick', () => { root._clSel = null; drawWave(); waveHint(); });
         const loadWave = async () => {
           const f = trackFile();
-          if (!f) { cv.hidden = true; root._clPeaks = null; drawWave(); return; }
+          if (!f) { cv.hidden = true; root._clPeaks = null; root._clMark = null; root._clMarks = []; paintMarks(); return; }
           if (f._h3pk) {
             root._clPeaks = f._h3pk; root._scTrack = f._h3dur || root._scTrack;
-            cv.hidden = false; drawWave(); waveHint(); return;
+            cv.hidden = false; drawWave(); waveHint(); paintMarks(); return;
           }
           cvHint.textContent = 'Читаем трек…';
           try {
@@ -4193,7 +4325,7 @@ export function makeRefMode(cfg) {
             }
             f._h3pk = pk; f._h3dur = Math.round(ab.duration);
             root._clPeaks = pk; root._scTrack = f._h3dur;
-            cv.hidden = false; drawWave(); waveHint();
+            cv.hidden = false; drawWave(); waveHint(); paintMarks();
           } catch (e) {
             cv.hidden = true; root._clPeaks = null;
             cvHint.textContent = 'Волну построить не вышло: формат аудио не читается. Сцены можно писать и без неё.';
@@ -4384,7 +4516,7 @@ export function makeRefMode(cfg) {
                    «Нового сценария»: кнопка сама режет трек на участки и слушает их, а обычный
                    сценарий после раскладки ответа зовёт root._autoWords. Возвращает
                    { segs, heard, wcnt, tOff, span } или null, если трек не прочитался. */
-        const clipPlanAndHeard = async () => {
+        const clipPlanAndHeard = async (byCuts) => {
           if (!trackFile()) { toast('Сцены считаются от трека: положите музыку в карточку «Аудио» - она одна на весь клип'); return null; }
           const d = await trackDur();
           root._scTrack = d;
@@ -4397,8 +4529,31 @@ export function makeRefMode(cfg) {
              берёт музыку, и границы участков человек должен узнавать на волне. Музыки после
              этого сдвига остаётся меньше, чем весит файл, - на столько и режем. */
           const st0 = Math.max(0, parseFloat(($('.lm-start', root) || {}).value) || 0);
-          const span = useSel ? sel[1] - sel[0] : Math.max(mx, d - st0);
-          const tOff = st0 + (useSel ? sel[0] : 0);
+          /* Маркеры человека важнее равных кусков: где он поставил красную линию, там сцена
+             и должна начаться. Кусок длиннее 25 секунд (дальше модель в сцену не смотрит)
+             делится внутри себя равными частями, но начало сцены остаётся на линии.
+             Линии ставятся на общей волне «Аудио», поэтому сверяем её длину с треком:
+             маркеры на вырезанном куске дали бы сцены не там, где человек их видел. */
+          let cutSegs = null;
+          if (byCuts) {
+            /* Маркеры человека важнее равных кусков: где он поставил красную линию, там сцена
+               и должна начаться. Кусок длиннее 25 секунд (дальше модель в сцену не смотрит)
+               делится внутри себя равными частями, но начало сцены остаётся на линии.
+               Линии ставятся на волне трека в карточке «Аудио»: время на ней то же, что у
+               трека, поэтому сцены встанут ровно туда, где человек видел свою линию. */
+            const marks = (root._clMarks || []).filter(t => t > 1 && t < d - 1).sort((a, b) => a - b);
+            if (!marks.length) {
+              toast('Маркеров нет: кликните по волне трека - встанет жёлтая метка, «⚑ Маркер здесь» превратит её в красную линию');
+              return null;
+            }
+            const bounds = boundsOf(marks, d, SCENE_MAX_LONG).filter(([a, b]) => b - a >= 1);
+            const tiny = bounds.filter(([a, b]) => b - a < 3).length;
+            cutSegs = bounds.map(([a, b]) => ({ sec: Math.max(3, Math.round(b - a)), a: st0 + a, b: st0 + b }));
+            if (tiny) toast('Сцена короче 3 секунд не делается: ' + tiny + ' участок(а) удлинены до 3 с.');
+          }
+          let span, tOff;
+          if (cutSegs) { tOff = cutSegs[0].a; span = cutSegs[cutSegs.length - 1].b - tOff; }
+          else { span = useSel ? sel[1] - sel[0] : Math.max(mx, d - st0); tOff = st0 + (useSel ? sel[0] : 0); }
           root._scSpan = span;
           const n = Math.max(2, Math.min(SCENES_MAX, Math.round(span / mx)));
           /* Границы участков считает тот же fitScenes, что подгоняет ответ Сценариста под
@@ -4406,10 +4561,13 @@ export function makeRefMode(cfg) {
           const cut = fitScenes(Array.from({ length: n }, () => ({ sec: Math.max(mn, Math.min(mx, Math.round(span / n))) })),
             Math.round(span), mn, mx, 0);
           let acc = tOff;
-          const segs = cut.map(s => { const g = { sec: s.sec, a: acc, b: acc + s.sec, words: '', lang: '', heard: '', why: '' }; acc += s.sec; return g; });
+          const blank = { words: '', lang: '', heard: '', why: '' };
+          const segs = cutSegs
+            ? cutSegs.map(g => Object.assign({ sec: g.sec, a: g.a, b: g.b }, blank))
+            : cut.map(s => { const g = Object.assign({ sec: s.sec, a: acc, b: acc + s.sec }, blank); acc += s.sec; return g; });
           root._scPlan = segs.length;
           clipPaint();
-          root._scBusy = 1; bPlan.disabled = true; root._wRunSay?.('считаю сцены по треку и слушаю их слова');
+          root._scBusy = 1; bPlan.disabled = true; bCuts.disabled = true; root._wRunSay?.('считаю сцены по треку и слушаю их слова');
           /* Сначала слушаем слова каждого участка, и только потом зовём Сценариста: без
            услышанных слов он пишет «видеоряд под музыку» и придумывает пение там, где проигрыш. */
           let heard = { ok: 0, bad: 0, why: '' };
@@ -4424,7 +4582,7 @@ export function makeRefMode(cfg) {
               root._wRunSay?.('Слушаю слова участка ' + k + ' из ' + segs.length); cvHint.textContent = 'Слушаю слова участка ' + k + ' из ' + segs.length + ' (' + fmt(segs[k - 1].a) + '–' + fmt(segs[k - 1].b) + ')…';
             });
           } catch (e) {
-            root._scBusy = 0; bPlan.disabled = false; root._wRunSay?.('');
+            root._scBusy = 0; bPlan.disabled = bCuts.disabled = false; root._wRunSay?.('');
             cvHint.textContent = 'Слова участков не дослушаны: ' + ((e && e.message) || e) + '.';
             toast('Слова участков не дослушаны: ' + ((e && e.message) || e) + '. Сцены можно написать обычной кнопкой «Новый сценарий».');
             return null;
@@ -4451,9 +4609,9 @@ export function makeRefMode(cfg) {
                 : 'Слова услышаны в ' + wcnt + ' участках из ' + segs.length + '.';
           return { segs: segs, heard: heard, wcnt: wcnt, tOff: tOff, span: span };
         };
-        bPlan.onclick = async () => {
-          if (root._scBusy) { toast('Сцены по треку ещё считаются: дождитесь, Сценарист уже работает'); return; }
-          const run = await clipPlanAndHeard();
+        const runPlan = async (byCuts) => {
+          if (root._scBusy) { toast('Сцены ещё считаются: дождитесь, Сценарист уже работает'); return; }
+          const run = await clipPlanAndHeard(byCuts);
           if (!run) return;
           const segs = run.segs, heard = run.heard, wcnt = run.wcnt, tOff = run.tOff, span = run.span;
           /* Описания может и не быть: герой кнопки в том, что сцены рождаются из трека.
@@ -4474,7 +4632,7 @@ export function makeRefMode(cfg) {
              Без этой строки человек видит пустоту и жмёт кнопку ещё раз. */
           const g0 = $('.field-btns button', srCard), was0 = g0 ? String(g0.textContent || '') : '';
           gen();
-          setTimeout(() => toast('Сцены по треку: участков ' + segs.length + ', слова услышаны в ' + wcnt
+          setTimeout(() => toast((byCuts ? 'Сцены по маркерам: участков ' : 'Сцены по треку: участков ') + segs.length + ', слова услышаны в ' + wcnt
             + (heard.why ? ' (' + heard.why + ')' : '') + '. Сценарист пишет их по этим словам - это минуты; чем он занят, показывает кнопка «'
             + was0.trim() + '» в карточке «Сценарий».'), 700);
           const tRun = Date.now();
@@ -4482,11 +4640,13 @@ export function makeRefMode(cfg) {
             const back = g0 && String(g0.textContent || '') === was0 && Date.now() - tRun > 2000;
             if (!g0 || back || Date.now() - tRun > 900000) {
               clearInterval(tick);
-              root._scBusy = 0; bPlan.disabled = false; root._wRunSay?.('');
+              root._scBusy = 0; bPlan.disabled = bCuts.disabled = false; root._wRunSay?.('');
               cvHint.textContent = 'Сцены от Сценариста должны лежать в карточке «Сцены»: у каждой в шапке - её участок трека. Чего-то нет - посмотрите чат Сценариста: его ответ там.';
             }
           }, 800);
         };
+        bPlan.onclick = () => runPlan(0);
+        bCuts.onclick = () => runPlan(1);
         /* Слова своего куска трека слушаются не здесь: обычный «Новый сценарий» идёт своим
            чередом, а распознавание стартует, когда сцены разложены (root._autoWords в конце
            раскладки) - только тогда границы сцен настоящие. Кнопка «Сцены по треку» слушает
@@ -4502,16 +4662,16 @@ export function makeRefMode(cfg) {
            больше нет. Галка держания голоса из «Аудио» убрана совсем,
            её ряд скрыт - мёртвого места не остаётся. */
         const stRow = $('.lm-start', root) && $('.lm-start', root).closest('div');
-        if (stRow) { stRow.after(info, cv, cvHint); }
+        if (stRow) { stRow.after(info, cv, cvHint, mRow); }
         else {
           const mc = $('.lm-snd', root) && $('.lm-snd', root).closest('.card');
-          if (mc) mc.append(info, cv, cvHint);
+          if (mc) mc.append(info, cv, cvHint, mRow);
         }
         const vocRow = vocOf() && vocOf().closest('label');
         if (vocRow) vocRow.hidden = true;
         const micBtn = $('.sc-mic', srCard);
         const btnRow = srWin.scButtons || srWin.buttons;
-        if (btnRow) { if (micBtn) micBtn.before(bPlan); else btnRow.append(bPlan); }
+        if (btnRow) { if (micBtn) { micBtn.before(bPlan); micBtn.before(bCuts); } else { btnRow.append(bPlan); btnRow.append(bCuts); } }
         /* Подсказка про слова трека живёт в карточке «Аудио» под волной - там, где человек
            ищет свой трек. Про карточные флаги она больше не говорит: флаг у слов один,
            на самой сцене, и он же решает, уйдут ли слова в модель. */
@@ -4523,7 +4683,7 @@ export function makeRefMode(cfg) {
         root._audioFlagsHint = () => {
           if (!audioFlagsHint) return;
           const all = $$('.sc', root), on = all.filter(c => wInfoOn(c)).length;
-          audioFlagsHint.textContent = 'Кнопка «Сцены по треку» - в карточке «Сценарий», в ряду кнопок. '
+          audioFlagsHint.textContent = 'Кнопки «Сцены по треку» (режет трек равными кусками по вашим границам длительности) и «Сцены по маркерам» (начала сцен ровно по красным линиям, которые вы поставили на волне: клик по волне - жёлтая метка, «⚑ Маркер здесь» - линия на ней) - в карточке «Сценарий», в ряду кнопок. '
             + 'Слова своего куска трека программа слушает сама и всегда кладёт их в поле «Слова, которые поёт герой в этой сцене» на карточке сцены: поле видно всегда, его можно править руками. '
             + 'Что герой делает с этими словами, решает флаг самой сцены «Слова <Audio 1> этой сцены, только для информации»: '
             + 'включён - слова в модель не уходят, сцена поёт под аудио 1, голос трека на это время прижимается; '
@@ -4762,7 +4922,7 @@ export function makeRefMode(cfg) {
            стоят инфо о треке и волна - едут вместе с ним. */
         const stIn = $('.lm-start', root), stRow = stIn && stIn.closest('div');
         if (stRow) {
-          const wave = $$('.cl-info, .cl-wave, .cl-wave-hint', root);
+          const wave = $$('.cl-info, .cl-wave, .cl-wave-hint, .cl-markrow', root);
           $('.mus-filmrow', root).after(stRow);
           if (wave.length) stRow.after(...wave);
         }

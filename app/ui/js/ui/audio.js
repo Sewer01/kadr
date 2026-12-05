@@ -590,6 +590,23 @@ export class AudioRow {
 /* The tags one scene offers: the film's samples first, then the scene's own. A chip whose tag already
    stands in the text is marked; once three tags are in, the rest stop offering themselves - the model
    cannot listen to more than three audios in one pass. */
+/* Границы сцен по маркерам: начало куска ровно на маркере, а кусок длиннее предела
+   (25 с - дальше модель сцену не тянет) делится внутри себя равными частями. Функция
+   отдельная затем, что тот же расчёт нужен волне клипа: прибора AudioTrimmer там нет
+   вовсе, и маркеры живут на своей canvas-волне. */
+export function boundsOf(cuts, dur0, maxSec) {
+  const cap = maxSec > 0 ? maxSec : 0;
+  const list = (Array.isArray(cuts) ? cuts : []).map(x => +x || 0)
+    .filter(x => x > .05 && x < dur0 - .05).sort((a, b) => a - b);
+  const edges = [0, ...list, dur0].filter((x, i, a) => !i || x - a[i - 1] > .05);
+  const out = [];
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const a = edges[i], b = edges[i + 1], n = cap ? Math.max(1, Math.ceil((b - a) / cap)) : 1;
+    for (let j = 0; j < n; j++) out.push([a + (b - a) * j / n, a + (b - a) * (j + 1) / n]);
+  }
+  return out;
+}
+
 export class AudioTrimmer {
   constructor(o = {}) {
     this.o = o;
@@ -614,6 +631,10 @@ export class AudioTrimmer {
     this.dur0 = 0; this.start = 0; this.end = 0;
     this.zoom = 1; this.undo = []; this.buf = null; this.name = '';
     this.mode = 'clip'; this.src = null; this.raf = 0; this.busy = false;
+    /* метка (mark) - одно число, маркеры (cuts) - список чисел: всё в секундах того файла,
+       что лежит в приборе. Хозяин читает их через markAt()/cutList() и сам решает, что с ними
+       делать (клип режет сцены, ряд строки - нет). onCuts зовётся на любую правку разметки. */
+    this.mark = null; this.cuts = []; this.onCuts = o.onCuts || null;
     this.el = document.createElement('div'); this.el.className = 'atrim';
     this.el.innerHTML =
       '<div class="at-top"><button class="btn mini at-play" type="button" title="Прослушать выделенное">&#9654;</button>' +
@@ -621,6 +642,12 @@ export class AudioTrimmer {
       '<div class="at-body" hidden>' +
       '<div class="at-wave"><canvas class="at-cv" height="86"></canvas>' +
       '<div class="at-sel" hidden><i class="at-h" data-h="l"></i><i class="at-h" data-h="r"></i></div>' +
+      /* Метка (жёлтая) - то, куда смотрит рука: клик по волне ставит её, ▶ начинает слушать
+         от неё, «Маркер здесь» ставит красную линию ровно на неё. Маркеры человек ставит сам,
+         и живут они отдельно от звука: откат аудио не выбрасывает разметку, которую человек
+         уже проставил, - сцены потом режутся именно по этим линиям. */
+      '<i class="at-mark" hidden title="метка: клик по волне ставит её сюда, ▶ слушает от неё, «Маркер здесь» рисует на ней линию"><b></b></i>' +
+      '<div class="at-cuts" hidden></div>' +
       '<div class="at-fade" hidden>' +
       '<button class="at-fd" type="button" data-f="l" title="Плавно набирает силу: тишина у левого маркера - полная громкость у правого. За краями выделенного звук не меняется."><svg viewBox="0 0 20 14" aria-hidden="true"><path d="M1 13V11h4V8h4V5h4V2h6"/></svg></button>' +
       '<button class="at-fd" type="button" data-f="r" title="Плавно стихает: полная громкость у левого маркера - тишина у правого. За краями выделенного звук не меняется."><svg viewBox="0 0 20 14" aria-hidden="true"><path d="M19 13V11h-4V8h-4V5h-4V2H1"/></svg></button>' +
@@ -634,6 +661,13 @@ export class AudioTrimmer {
       '<div class="at-modes"><button class="on" type="button" data-m="clip" title="Выбор фрагмента: то, что выделено, пойдёт в клип">Выбор фрагмента</button>' +
       '<button type="button" data-m="cut" title="Вырезание: отметить кусок теми же маркерами, убрать его и склеить остаток">Вырезание</button>' +
       '<button type="button" data-m="fade" title="Затухание: внутри выделенного появятся две лесенки - спуск или подъём от одного маркера до другого">Затухание</button></div>' +
+      '<div class="at-markrow" hidden>' +
+      '<button class="btn mini at-mcut" type="button" title="Поставить маркер там, где стоит жёлтая метка">⚑ Маркер здесь</button>' +
+      '<button class="btn mini at-mhere" type="button" title="Начало выделенного - на метку">Начало здесь</button>' +
+      '<button class="btn mini at-mend" type="button" title="Конец выделенного - на метку">Конец здесь</button>' +
+      '<button class="btn mini at-mback" type="button" title="Убрать последний маркер">Убрать маркер</button>' +
+      '<button class="btn mini at-mall" type="button" title="Убрать все маркеры">Убрать все</button>' +
+      '<span class="at-mcut-i"></span></div>' +
       '<div class="at-hint"></div>' +
       /* Кнопки ряда действий - та же пилюля, что в «Монтаже» (btn mini): в узком ряду большие
          кнопки не умещаются, а высота цели от этого не упала - ряд стал той же высоты, что пилюли
@@ -668,6 +702,32 @@ export class AudioTrimmer {
     this._wire(); this._hint();
   }
   len() { return Math.max(0, this.end - this.start); }
+  /* Что хозяин прибора может спросить про разметку, не заглядывая внутрь: метку, маркеры и
+       границы будущих сцен. sceneBounds(25) отдаёт куски так, как их просит клип: начало
+       ровно по маркерам, а всё, что вышло длиннее предела, делится внутри себя равными
+       частями - модель длиннее 25 с сцену не тянет, а начинать сцену всё равно должна там,
+       где человек поставил линию. */
+  markAt() { return this.mark == null ? null : this.mark; }
+  cutList() { return [...(this.cuts || [])].sort((a, b) => a - b); }
+  setCuts(list) {
+    this.cuts = (Array.isArray(list) ? list : [])
+      .map(x => Math.min(this.dur0, Math.max(0, +x || 0)))
+      .filter(x => x > .05 && x < this.dur0 - .05)
+      .sort((a, b) => a - b)
+      .filter((x, i, arr) => !i || x - arr[i - 1] > .05);
+    this._cutsChanged();
+    return this.cuts;
+  }
+  sceneBounds(maxSec) { return boundsOf(this.cutList(), this.dur0, maxSec); }
+  _cutsChanged() {
+    this._sync();
+    try { this.onCuts?.(this); } catch (e) { }
+  }
+  setMark(t) {
+    if (!this.dur0) return;
+    this.mark = Math.max(0, Math.min(this.dur0, +t || 0));
+    this._sync();
+  }
   /* window shown on the screen: the whole clip at zoom 1, a narrower piece around the selection above */
   view() {
     const d = this.dur0 || 1, span = d / this.zoom;
@@ -703,11 +763,14 @@ export class AudioTrimmer {
   fracAt(t) { const [a, b] = this.view(); return (t - a) / Math.max(.001, b - a); }
   tAt(p) { const [a, b] = this.view(); return a + p * (b - a); }
   _hint() {
-    this.q('.at-hint').textContent = this.mode === 'fade'
+    this.q('.at-hint').textContent = (this.mode === 'fade'
       ? 'Выделите участок и нажмите лесенку ВНУТРИ него: правая - звук плавно стихает от левого маркера до правого, левая - наоборот, набирает силу. За краями выделенного звук остаётся как был.'
       : this.mode === 'cut'
       ? 'Тем же выделением отметьте кусок, который нужно убрать: маркеры слева и справа - начало и конец. Нажмите «Вырезать и склеить» - остаток склеится, а маркеры встанут на место склейки.'
-      : 'Выделите, что оставить в клипе, и нажмите «Оставить выделенное» - остальное аудио уберётся.';
+      : 'Выделите, что оставить в клипе, и нажмите «Оставить выделенное» - остальное аудио уберётся.')
+      /* Одно предложение про метку вместо трёх подсказок на ряд: рука узнаёт её по цвету, а
+         не по тексту, и текст нужен один раз - когда метку ставят впервые. */
+      + (this.dur0 ? ' Клик по волне (без протяжки) ставит жёлтую метку: от неё слушает ▶, на неё встаёт «Маркер здесь», красную линию можно тянуть, клик по ней - убрать.' : '');
   }
   async setFile(f, silent, piece) {
     if (!f) return;
@@ -721,10 +784,13 @@ export class AudioTrimmer {
     this.name = (piece && piece.name) || f.name; this.dur0 = this.buf.duration;
     this.buf0 = piece ? null : this.buf; this.name0 = this.name;   // what the file was when it came in: «Откат» returns to this
     this._origPending = !!piece; this._piece = piece ? f : null;   // целый файл есть в хранилище, но в памяти его ещё нет
-    const cap = piece ? this.dur0
-      : this.preselect ? Math.min(this.dur0, this.preselect)
-      : (this.limit > 0 ? Math.min(this.dur0, this.limit) : this.dur0);
-    this.start = 0; this.end = cap; this.undo = []; this._pan = null;
+    /* Выделение после загрузки - вся дорожка, а не первые 15 секунд: человек приходит резать
+       длинный трек, и первое, что он должен видеть, - трек целиком. Прежний захват первых
+       секунд прямотой не был: метки стояли непонятно где, а чтобы добраться до середины песни,
+       нужно было тянуть ручки. Про предел строки рядом предупреждение - оно и раньше висело,
+       когда кусок оказывался длиннее, чем модель дослушивает. */
+    this.start = 0; this.end = this.dur0; this.undo = []; this._pan = null;
+    this.mark = this.dur0 ? 0 : null; this.cuts = [];   // разметка прошлого трека новому не наследуется
     this.zoom = 1; this.q('.at-zr').value = 1; paintRange(this.q('.at-zr'));
     if (this.q('.at-pm')) { this.q('.at-pm').value = '0,6'; this.q('.at-pk').value = '0,25'; }
     if (this.q('.at-pz')) this.q('.at-pz').hidden = true;
@@ -780,6 +846,35 @@ export class AudioTrimmer {
       sel.hidden = false; sel.style.left = x0 + 'px';
       sel.style.width = Math.max(0, x1 - x0) + 'px';
     } else sel.hidden = true;
+    /* Метка и маркеры - отдельные линии поверх волны, а не часть рисунка: их тянет рука, и
+       перерисовывать из-за них весь холст незачем. Число у метки показывает секунды - без
+       него «жёлтая линия» ничем не отличается от полоски воспроизведения. */
+    const mk = this.q('.at-mark');
+    if (mk) {
+      const show = this.dur0 && this.mark != null;
+      mk.hidden = !show;
+      if (show) {
+        mk.style.left = Math.max(0, Math.min(W - 2, px(this.mark))) + 'px';
+        mk.querySelector('b').textContent = this.mark.toFixed(1).replace('.', ',');
+      }
+    }
+    const cutbox = this.q('.at-cuts');
+    if (cutbox) {
+      const list = this.cuts || [];
+      cutbox.hidden = !this.dur0 || !list.length;
+      while (cutbox.children.length < list.length) {
+        const c = document.createElement('i');
+        c.className = 'at-cut';
+        c.title = 'маркер: тяните, чтобы сдвинуть; клик - убрать';
+        cutbox.append(c);
+      }
+      while (cutbox.children.length > list.length) cutbox.lastElementChild.remove();
+      list.forEach((t, j) => {
+        const c = cutbox.children[j];
+        c.dataset.i = j;
+        c.style.left = Math.max(0, Math.min(W - 2, px(t))) + 'px';
+      });
+    }
     // the two stairs of the fade mode stand on the edges of what is marked, not in the corner
     const fd = this.q('.at-fade');
     if (fd) {
@@ -815,6 +910,22 @@ export class AudioTrimmer {
     keep.title = this.mode === 'cut'
       ? 'Убрать то, что между маркерами, и склеить остаток; маркеры встанут на место склейки'
       : 'Оставить то, что между маркерами, а остальное аудио убрать';
+    /* Ряд метки: живёт только когда есть что размечать. Счётчик говорит не «маркеров N», а
+       «сцен выйдет N+1» - человек режет не линии, а будущие сцены, и думать ему про это не
+       нужно. Где маркеры становятся сценами, решает хозяин прибора: клип - да, строка ряда - нет. */
+    const mrow = this.q('.at-markrow');
+    if (mrow) {
+      mrow.hidden = !on;
+      const n = (this.cuts || []).length;
+      this.q('.at-mcut').disabled = !on || this.mark == null;
+      this.q('.at-mhere').disabled = this.q('.at-mend').disabled = !on || this.mark == null;
+      this.q('.at-mback').disabled = this.q('.at-mall').disabled = !on || !n;
+      const mi = this.q('.at-mcut-i');
+      const txt = !on ? '' : (n
+        ? 'маркеров: ' + n + ' · сцен по ним выйдет ' + (n + 1)
+        : 'маркеров нет: метка стоит на ' + (this.mark == null ? '—' : this.mark.toFixed(1).replace('.', ',') + ' с'));
+      if (mi.textContent !== txt) mi.textContent = txt;
+    }
     // пока прибор дослушивает слова, кнопки, которые зовут распознавание или звук, спят:
     // второе распознавание поверх первого только грузит машину, а прослушивание мешает человеку
     const busy = !!this._heardBusy;
@@ -905,7 +1016,7 @@ export class AudioTrimmer {
     this.onBuf?.(this);   // шагнули назад - значит и запоминаемый кусок стал другим
     this.say(this.undo.length ? 'Вернул последнее изменение' : 'Вернул последнее изменение: аудио как было');
   }
-  clear() { this.stop(); this.buf = null; this.dur0 = 0; this.start = this.end = 0; this.cut = null; this.undo = []; this.name = ''; this.zoom = 1; this.buf0 = null; this._origPending = false; this._piece = null; this._sync(); this.onBuf?.(this); }
+  clear() { this.stop(); this.buf = null; this.dur0 = 0; this.start = this.end = 0; this.cut = null; this.mark = null; this.cuts = []; this.undo = []; this.name = ''; this.zoom = 1; this.buf0 = null; this._origPending = false; this._piece = null; this._sync(); this.onBuf?.(this); }
   /* Одно место, где прибор говорит «сейчас слушаю слова». Пока идёт распознавание, ▶
      «Прослушать выделенное» спит: человек не должен вторым звуком заглушать то, что
      машина в этот момент слушает сама. Снимается в любом исходе - и когда слова пришли,
@@ -924,13 +1035,19 @@ export class AudioTrimmer {
     this.src.connect(c.destination);
     this.src.onended = () => this.stop();
     const off = c.currentTime + .06;
-    this.src.start(off, this.start, this.len());
+    /* Слушать от метки, а не от начала выделенного: человек ставит метку на трудное место и
+       слушает одно и то же, пока не выберет, где резать. Метка вне выделенного молчит -
+       иначе ▶ вдруг начал бы слушать там, чего человек не отмечал. */
+    const from = (this.mark != null && this.mark > this.start + .02 && this.mark < this.end - .02)
+      ? this.mark : this.start;
+    const span = Math.max(.01, this.end - from);
+    this.src.start(off, from, span);
     this.q('.at-ph').hidden = false;
     const t0 = performance.now();
     const tick = () => {
       if (!this.src) return;
-      const p = Math.min(1, (performance.now() - t0) / 1000 / Math.max(.01, this.len()));
-      this.q('.at-ph').style.left = (this.fracAt(this.start + this.len() * p) * ((this.cv && this.cv.clientWidth) || this.q('.at-wave').clientWidth)) + 'px';
+      const p = Math.min(1, (performance.now() - t0) / 1000 / span);
+      this.q('.at-ph').style.left = (this.fracAt(from + span * p) * ((this.cv && this.cv.clientWidth) || this.q('.at-wave').clientWidth)) + 'px';
       this.raf = requestAnimationFrame(tick);
     };
     tick(); this.q('.at-play').textContent = '❚❚';
@@ -953,7 +1070,8 @@ export class AudioTrimmer {
     const g = this._grab; if (!g || !this.dur0) return;
     const r = this._hitRect();
     const v = this.tAt(Math.min(1, Math.max(0, (this._grabX - r.left) / Math.max(1, r.width))));
-    if (g === 'l') this.start = Math.min(v, this.end - .1);
+    if (g === 'm') this.mark = Math.max(0, Math.min(this.dur0, v));
+    else if (g === 'l') this.start = Math.min(v, this.end - .1);
     else this.end = Math.max(v, this.start + .1);
     this._sync();
   }
@@ -1044,6 +1162,52 @@ export class AudioTrimmer {
       });
       h.addEventListener('pointercancel', () => this._releaseGrab());
     });
+    /* Метка: её тянут за саму линию; ставится она и простым кликом по волне (см. pointerup
+       ниже) - раньше клик внутри выделенного не делал ничего, и место для маркера приходилось
+       ловить ручками выделения. */
+    const mk = this.q('.at-mark');
+    mk.addEventListener('pointerdown', e => {
+      if (!this.dur0) return;
+      e.stopPropagation(); e.preventDefault();
+      this._grab = 'm'; this._grabX = e.clientX; this._dir = null;
+      this._pinView();
+      try { mk.setPointerCapture(e.pointerId); } catch (err) { }
+    });
+    mk.addEventListener('pointermove', e => { if (this._grab === 'm') this._grabMove(e.clientX); });
+    mk.addEventListener('pointerup', e => { if (this._grab === 'm') { this._grabMove(e.clientX); this._releaseGrab(); } });
+    mk.addEventListener('pointercancel', () => { if (this._grab === 'm') this._releaseGrab(); });
+    /* Маркеры: линия двигается рукой, клик по ней без протяжки убирает маркер. Порядок в
+       массиве при перетаскивании не меняем - иначе индекс взятой линии уплывает под рукой;
+       наружу список уходит уже отсортированным (cutList). */
+    const cutbox = this.q('.at-cuts');
+    cutbox.addEventListener('pointerdown', e => {
+      const c = e.target.closest('.at-cut');
+      if (!c || !this.dur0 || this._grab) return;
+      e.stopPropagation(); e.preventDefault();
+      this._grab = 'c'; this._grabCut = +c.dataset.i; this._cutPress = { x: e.clientX, moved: false };
+      try { c.setPointerCapture(e.pointerId); } catch (err) { }
+    });
+    cutbox.addEventListener('pointermove', e => {
+      if (this._grab !== 'c' || this._grabCut == null || !this.dur0) return;
+      if (Math.abs(e.clientX - this._cutPress.x) > 4) this._cutPress.moved = true;
+      if (!this._cutPress.moved) return;
+      const r = this._hitRect();
+      const v = this.tAt(Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width))));
+      this.cuts[this._grabCut] = Math.max(.05, Math.min(this.dur0 - .05, v));
+      this._paint();
+    });
+    const endCutGrab = () => {
+      if (this._grab !== 'c') return;
+      const press = this._cutPress, i = this._grabCut;
+      this._grab = null; this._grabCut = null; this._cutPress = null;
+      if (press && !press.moved && i != null && this.cuts[i] != null) {
+        const gone = this.cuts.splice(i, 1)[0];
+        this.say('Маркер на ' + gone.toFixed(1).replace('.', ',') + ' с убран · осталось ' + this.cuts.length);
+      }
+      this._cutsChanged();
+    };
+    cutbox.addEventListener('pointerup', endCutGrab);
+    cutbox.addEventListener('pointercancel', endCutGrab);
     el.addEventListener('pointerdown', e => {
       if (!this.dur0 || this._grab) return;
       if (e.target.closest('.at-fd')) return;   // pressing a stair is a press, not a drag: the markers
@@ -1053,13 +1217,26 @@ export class AudioTrimmer {
       const inside = t > this.start + .2 && t < this.end - .2 && !e.target.closest('.at-fd');
       if (inside && this.mode !== 'fade') this._move = { off: t - this.start, len: this.len() };
       else this._anchor = t;
+      this._press = { x: e.clientX, t, moved: false };   // клик без протяжки - это метка, а не выделение
       this._pinView();   // the piece follows the hand, not the sliding window
       try { el.setPointerCapture(e.pointerId); } catch (err) { }      // a released pointer is not an error
       this._drag(e);
     });
-    el.addEventListener('pointermove', e => { if (this._anchor !== null || this._move) this._drag(e); });
+    el.addEventListener('pointermove', e => {
+      if (this._press && Math.abs(e.clientX - this._press.x) > 4) this._press.moved = true;
+      if (this._anchor !== null || this._move) this._drag(e);
+    });
     el.addEventListener('pointerup', e => {
       if (this._grab) return;
+      const press = this._press; this._press = null;
+      if (press && !press.moved) {
+        /* Клик без протяжки - это метка. Ручку «тащить выделенный кусок целиком» нужно снять
+           именно здесь, до выхода: иначе она остаётся живой, и самое обычное движение мыши
+           над волной (рука просто легла на коврик) перетаскивает выделение за курсором -
+           «Начало здесь» и «Конец здесь» как будто сами собой сбрасываются. */
+        this._move = null; this._anchor = null;
+        this.setMark(press.t); this.out(); return;
+      }
       this._drag(e); this._anchor = null; this._move = null;
       this.out();
     });
@@ -1070,6 +1247,36 @@ export class AudioTrimmer {
       actx = actx || new AudioContext();   // _commit keeps the previous sound itself - no second copy
       this._commit(fadeRange(this.buf, actx, this.start, this.end, b.dataset.f), x => x);
       this.say(b.dataset.f === 'r' ? 'Готово: звук плавно стихает от левого маркера до правого' : 'Готово: звук плавно набирает силу от левого маркера до правого');
+    };
+    /* Ряд метки. «Маркер здесь» ставит красную линию ровно на метку - поэтому метку и можно
+       ставить кликом, не целясь ручками выделения. «Начало/Конец здесь» нужны, когда метка
+       нашлась, а выделение под неё подгонять руками долго. */
+    this.q('.at-mcut').onclick = () => {
+      if (!this.dur0) return;
+      if (this.mark == null) { this.say('Сначала поставьте метку: клик по волне'); return; }
+      if (this.mark <= .05 || this.mark >= this.dur0 - .05) { this.say('Маркер у самого края ни на что не влияет - поставьте метку внутри'); return; }
+      if (this.cuts.some(x => Math.abs(x - this.mark) < .05)) { this.say('Здесь маркер уже есть'); return; }
+      this.cuts.push(this.mark); this.cuts.sort((a, b) => a - b);
+      this._cutsChanged();
+      this.say('Маркер на ' + this.mark.toFixed(1).replace('.', ',') + ' с');
+    };
+    this.q('.at-mhere').onclick = () => {
+      if (this.mark == null) return;
+      this.start = Math.min(this.mark, this.end - .1); this._sync(); this.out();
+    };
+    this.q('.at-mend').onclick = () => {
+      if (this.mark == null) return;
+      this.end = Math.max(this.mark, this.start + .1); this._sync(); this.out();
+    };
+    this.q('.at-mback').onclick = () => {
+      if (!this.cuts.length) return;
+      const gone = this.cuts.pop();
+      this._cutsChanged();
+      this.say('Маркер на ' + gone.toFixed(1).replace('.', ',') + ' с убран');
+    };
+    this.q('.at-mall').onclick = () => {
+      if (!this.cuts.length) return;
+      this.cuts = []; this._cutsChanged(); this.say('Все маркеры убраны');
     };
     this.q('.at-modes').onclick = e => {
       const b = e.target.closest('button[data-m]'); if (!b || !this.dur0) return;

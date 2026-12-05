@@ -25,6 +25,18 @@
 
 .atrim .at-ph{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none}
 
+/* Метка (жёлтая) и маркеры (красные): метку ставят кликом по волне и тянут за линию,
+   маркер ставится на метку и убирается кликом по своей линии. У обеих под рукой широкая
+   невидимая полоса (14 px) - попасть в 2 px пальцем невозможно. */
+.atrim .at-mark{position:absolute;top:-1px;bottom:-1px;width:2px;background:#ffd23f;box-shadow:0 0 6px rgba(255,210,63,.5);cursor:ew-resize;z-index:4;touch-action:none}
+.atrim .at-mark::before{content:'';position:absolute;top:0;bottom:0;left:50%;width:14px;transform:translateX(-50%)}
+.atrim .at-mark b{position:absolute;top:2px;left:6px;font:700 10px/1.2 var(--mono);color:#ffd23f;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.7)}
+.atrim .at-cuts{position:absolute;inset:0;pointer-events:none}
+.atrim .at-cut{position:absolute;top:-1px;bottom:-1px;width:2px;background:#ff5a6a;cursor:ew-resize;pointer-events:auto;touch-action:none}
+.atrim .at-cut::before{content:'';position:absolute;top:0;bottom:0;left:50%;width:14px;transform:translateX(-50%)}
+.atrim .at-markrow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.atrim .at-markrow .at-mcut-i{color:var(--dim);font-size:11.5px}
+
 /* the ribbon is sliding this way while a marker is held near the edge */
 .atrim .at-dir{position:absolute;top:50%;transform:translateY(-50%);z-index:5;pointer-events:none;
  font-size:11.5px;font-weight:700;font-style:normal;color:#fff;background:rgba(var(--accent-rgb),.92);
