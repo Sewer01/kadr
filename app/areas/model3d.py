@@ -507,6 +507,12 @@ def _mk_fields_ui(key, graph, root_out="", tg=False, sub=""):
         elif d["t"] == "sel" and cur is not None:
             hit = next((o for o in d["opts"] if str(o[0]) == str(cur)), None)
             cur = hit[0] if hit else None
+        if d["k"] == "side" and not tg:
+            # 242 и 245 - оба TelegramStickerWebM: это сторона стикера, а не PNG-кадров и не WEBP,
+            # которые сохраняются в размере расчёта
+            d = dict(d, label="Сторона стикера в наборе",
+                     hint="PNG-кадры и WEBP сохраняются в размере расчёта; 256 или 512 - сторона "
+                          "WebM-стикера, который граф пишет рядом")
         opts = [] if d["t"] in ("rand", "bool", "subject", "text", "folder") else \
             [{"v": o[0], "label": o[1]} for o in d.get("opts") or ()]
         item = {"k": d["k"], "t": d["t"], "label": d["label"], "hint": d.get("hint", ""),
@@ -1251,6 +1257,12 @@ class MakerMixin:
             got = {}
         fixes = []
         sub = ""
+        if key == "icon" and mode == "image" and not from_video \
+                and not str((got or {}).get("subject") if isinstance(got, dict) else "").strip():
+            # без описания нечего оживлять: программа не знает ни кто герой, ни что он делает,
+            # а в графе на этом месте лежит нейтральная заготовка - считать её вслепую нельзя
+            return web.json_response({"error": "Опишите в окне «Сценарий», кто в кадре и что делает "
+                                               "- без этого нечего оживлять."}, status=400)
         if from_video:
             # зелёная ветка: пока не вырезана генерация, поля режима писались бы в узлы,
             # которые в пуск не идут вовсе

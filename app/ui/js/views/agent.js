@@ -155,7 +155,13 @@ export async function agGenerate(btn, gen) {
       }
     }
     agRefWarn(mode, 'До сценариста: не всё разложено по полочкам - ');   // files and tags must agree BEFORE the rewrite
-    const carried = await agCarry(mode);
+    let carried = await agCarry(mode);
+    /* Разделы без полки «К сценаристу» («3D», «2D анимация») передают свои файлы сами:
+       без картинки героя сценарист описывает то, чего не видел, и возвращает выдуманного
+       персонажа вместо того, что лежит у человека в разделе. */
+    for (const it of (typeof gen.files === 'function' ? (gen.files() || []) : [])) {
+      if (it && it.f && await agAttachFile(it.f, it.note)) carried++;
+    }
     btn.textContent = 'Сценарист пишет промпт…';
     const t = $('#agTarget [data-t="' + mode + '"]') || $('#agTarget2 [data-t="' + mode + '"]');
     if (t && !t.classList.contains('on')) t.click();   // the Agent writes for this mode
@@ -163,7 +169,9 @@ export async function agGenerate(btn, gen) {
        не включает правила правки, и сценарист писал сценарий заново вместо правки. */
     if (gen.again) AG.edit = 1;
     AG.draft = { to: mode, at: Date.now() };           // and the answer has to come back to this field
-    if (chat) chat.value = (gen.instruction
+    /* вступление раздела («смотри на приложенную картинку») не перекрывает правку:
+       правка обязана остаться репликой в тот же разговор */
+    if (chat) chat.value = (gen.instruction && !gen.again
       // раздел сам знает, о чём просить: карточка «Сценарий» в студиях просит разложить
       // написанный текст на сцены, а не переделать его в один промт
       ? gen.instruction
@@ -192,8 +200,19 @@ export async function agGenerate(btn, gen) {
     }
     const msg = $('#agMsgs .msg.a:last-child');
     const blks = msg ? Array.prototype.slice.call(msg.querySelectorAll('.pblock')).filter(b => b.querySelector('pre[data-b]')) : [];
-    const blk = blks[blks.length - 1];
-    if (!blk) { toast('В ответе сценариста нет оформленного промпта: посмотрите чат'); return; }
+    let blk = blks[blks.length - 1];
+    if (!blk) {
+      /* Ответ пришёл без ограждения ``` - блоком он не стал. Для раздела с одним окном
+         (значок, один промпт) это всё равно готовый текст: один абзац без пояснений
+         возвращаем в поле, а не просим человека переносить его руками из чата. */
+      const ps = msg ? Array.prototype.slice.call(msg.querySelectorAll('p')) : [];
+      if (ps.length === 1 && scenarioWindowOf(mode)) {
+        const only = (ps[0].textContent || '').trim();
+        if (only) { putScenario(mode, only); return; }
+      }
+      toast('В ответе сценариста нет оформленного промпта: посмотрите чат');
+      return;
+    }
     AG.draft = { to: mode, at: Date.now() };
     await sendPrompt(blk, mode);   // the round trip: text back into this field, files left alone
     /* The Agent hears the song in the chat but often answers with non_diegetic_music: N/A: the words

@@ -115,7 +115,7 @@ function paintState(kind, s) {
   }
   box.className = 'note mk-need' + (ready ? '' : ' warn');
   setHtml(box, `<div class="mk-need-in">
-      <b>${ready ? `Всё на месте - можно делать ${kind === 'td' ? 'модель' : 'значок'}.` : esc(miss)}</b>
+      <b>${ready ? `Всё на месте - можно делать ${kind === 'td' ? 'модель' : goWord(s.out || 'icons')}.` : esc(miss)}</b>
       ${s.note ? `<div class="hint">${esc(s.note)}</div>` : ''}
       ${missNodes.length && packs ? `<div class="hint">нужны пакеты узлов: ${packs}</div>` : ''}
       <div class="mk-need-acts">
@@ -168,8 +168,7 @@ function paintModes(kind, s) {
   const pill = $('#' + p.view + '-pill');
   if (pill) pill.textContent = cur ? cur.title : '';
   const go = $('#' + p.view + '-go');
-  if (go) go.textContent = (kind === 'icon' && s.mode === 'motion') ? 'Сделать значок из движения'
-    : (kind === 'td' ? 'Сделать модель' : 'Сделать значок');
+  if (go) go.textContent = goLabel(kind, s.out || 'icons', s.mode);
   const vid = $('#' + p.view + '-motion');
   if (vid) vid.hidden = !(kind === 'icon' && s.mode === 'motion');
 }
@@ -182,6 +181,17 @@ function setMode(kind, mode) {
   state[kind] = null;
   refresh(kind);
 }
+
+/* Название пуска по выбранному результату: набор файлов, стикер или модель - кнопка
+   должна называть то, что человек получит, а не всё подряд «значком». */
+const goLabel = (kind, out, mode) => kind === 'td' ? 'Сделать модель'
+  : out === 'tg' ? 'Сделать стикер'
+  : (mode === 'motion' ? 'Сделать иконку из движения'
+    : mode === 'video' ? 'Сделать иконку из видео' : 'Сделать иконки');
+
+/* То же слово в короткой строке готовности: «можно делать иконки», а не «значок» для
+   обоих выходов сразу. */
+const goWord = (out) => out === 'tg' ? 'стикер' : 'иконки';
 
 /* Второй выбор значков - чем заканчивается работа: «Иконки и персонажи» (всё, что сохраняет
    граф: кадры PNG, WEBP и стикер) или «Стикеры для Telegram» (только WebM: прозрачный фон,
@@ -198,8 +208,7 @@ function paintOuts(kind, s) {
   const note = $('#' + p.view + '-out-note');
   if (note) { note.textContent = cur ? cur.what : ''; note.hidden = !cur; }
   const go = $('#' + p.view + '-go');
-  if (go && cur) go.textContent = cur.key === 'tg' ? 'Сделать стикер'
-    : ((kind === 'icon' && MODE[kind] === 'motion') ? 'Сделать значок из движения' : 'Сделать значок');
+  if (go && cur) go.textContent = goLabel(kind, cur.key, MODE[kind]);
 }
 
 /* Сменили выход - настройки другие: в режиме стикера сервер не отдаёт то, что стикер держит
@@ -916,10 +925,18 @@ if (scHost && !scHost.dataset.scenario) {
   SCEN.icon = scenarioWindow(scHost, {
     kind: 'icon', register: 'icon', num: 3,
     placeholder: 'Что уходит в модель: движение, стиль, фон - одним абзацем',
-    scPlaceholder: 'Своими словами: лисица сидит, поворачивает голову и возвращается в исходную позу',
+    scPlaceholder: 'Своими словами: что герой делает и чем заканчивается движение',
     footNote: 'В расчёт идёт «Промт». Написали только сценарий - пойдёт он, как во всех режимах.',
     generate: { mode: () => 'icon',
-                text: () => { const w = SCEN.icon || {}; return String((w.sc ? w.sc.value : (w.value && w.value()) || '')).trim(); } },
+                text: () => { const w = SCEN.icon || {}; return String((w.sc ? w.sc.value : (w.value && w.value()) || '')).trim(); },
+                /* Сценарист обязан видеть героя: без картинки он писал про выдуманного
+                   персонажа, и в поле возвращался чужой текст. */
+                files: () => [{ f: TDF.icon, note: 'картинка героя из «2D анимации»' },
+                              { f: VDF.icon, note: 'ролик с движениями из «2D анимации»' }].filter(x => x.f),
+                instruction: 'Черновик из раздела «2D анимация»: короткий зацикленный значок из ОДНОЙ картинки '
+                  + 'героя. К сообщению приложены файлы раздела - смотри на картинку героя и описывай именно её, '
+                  + 'не выдумывай персонажа. Верни готовый промпт этого режима одним блоком, без тегов <Picture N>'
+                  + ' и без пояснений.\n\n' },
   });
 }
 
