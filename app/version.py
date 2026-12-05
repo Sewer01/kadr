@@ -5,9 +5,12 @@ number is higher. 2.0.0 is the first release of the independent repository: the 
 follows the fork it grew from, and UPDATE_REPO below names the releases it looks at now.
 """
 
-APP_VERSION = "2.2.182"
+APP_VERSION = "2.2.183"
 UPDATE_REPO = "Sewer01/kadr"   # whose releases this program follows
 # 2.0.13: the joined film's own copy fades too, and the attempt is written to the log.
+# 2.2.183: 3D и 2D: режим видно в строке карточки при свёрнутой карточке, выбор
+#   «Иконки / Стикеры» компактной полосой, номер варианта - общим блоком с кнопками
+#   «Новый» и «Копировать» и пояснением под строкой (так же в «Изображениях»).
 # 2.2.182: 2D: выбор «Иконки и персонажи / Стикеры для Telegram» - полосой вверху, третий режим
 #   источника «Из видео» (герой вырезается из ролика, генерация не считается), настройки вернулись
 #   к общему виду, кнопки перестали терять нажатие.
