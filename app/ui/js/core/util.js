@@ -32,6 +32,25 @@ export const paintRange = r => {
 };
 document.addEventListener('input', e => { if (e.target && e.target.type === 'range') paintRange(e.target); }, true);
 addEventListener('load', () => $$('input[type=range]').forEach(paintRange));
+/* A slider built by a script after the page had loaded never saw a paint: its value arrives as an
+   attribute inside innerHTML, which fires no 'input' and does not go through the setter below, so
+   the blue part stood at the CSS fallback (15%) while the handle sat where the real value is - the
+   settings of «2D анимация» looked wrong from the moment the page opened. One load pass cannot
+   cover sliders that do not exist yet, so the document itself is watched. */
+(function () {
+  let due = false;
+  const paintAll = () => { due = false; $$('input[type=range]').forEach(paintRange); };
+  const later = () => {
+    if (due) return;
+    due = true;
+    (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f => setTimeout(f, 16)))(paintAll);
+  };
+  if (document.documentElement) {
+    new MutationObserver(later).observe(document.documentElement,
+      { childList: true, subtree: true, attributes: true, attributeFilter: ['value', 'min', 'max'] });
+  }
+  later();
+})();
 /* The mouse and the keys fire 'input', so a hand always saw the fill follow the handle. A program does
    not: assigning .value fires no event in a browser, and every slider moved by a button - the scale of
    the strip, the seconds of a scene, a value restored from a saved project - left its green part behind

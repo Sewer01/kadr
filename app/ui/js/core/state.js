@@ -58,7 +58,10 @@ export function setSetupProfile(v) { setupProfile = v; }
 export function setSetupModes(v) { setupModes = v; }
 
 /* ---------- запоминаем последние настройки и файлы, чтобы они были на месте после перезапуска ---------- */
-export const MEM = { KEY: 'h3-mem', skip: new Set(['first', 'last', 'refs', 'dur0', 'start', 'end', 'faithful']), ready: false, sig: {}, audio: null, piece: null, last: null };
+export const MEM = { KEY: 'h3-mem', skip: new Set(['first', 'last', 'refs', 'dur0', 'start', 'end', 'faithful',
+  // номер варианта - настройка одного пуска, а не часть работы: запоминать её значило, что
+  // человек однажды нажал «Фиксированный», и после этого страница всегда открывает фиксированный
+  'seedFixed', 'seed']), ready: false, sig: {}, audio: null, piece: null, last: null };
 export const memIdb = new Promise(res => {
   try {
     const r = indexedDB.open('h3mem', 1);
