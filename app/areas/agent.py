@@ -482,6 +482,12 @@ class AgentMixin:
                     # «думать глубже» не значит «думать без конца»: рассуждение ограничено, чтобы
                     # ответ наступал, а не молчание длиной в несколько минут
                     payload["thinking_budget_tokens"] = 4096
+                    if target == "icon":
+                        # значок - это один абзац. Живой замер пользователя: 21 547 токенов входа
+                        # (29 с) и 4160 токенов рассуждения (439 с) ради 261 знака ответа - всего
+                        # 468 с на «боксирует с тенью». Правил у режима немного и они прямые,
+                        # держать под них весь бюджет не за чем
+                        payload["thinking_budget_tokens"] = 512
                 async with self.session.post(self.llm.url + "/v1/chat/completions", json=payload,
                                              timeout=aiohttp.ClientTimeout(total=None, sock_read=600)) as r:
                     if r.status != 200:
