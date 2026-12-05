@@ -495,9 +495,11 @@ const fieldHtml = f => {
   const pair2 = (opts, cur, at) => (hint ? block(pickHtml(f, opts, cur), at) : inline(pickHtml(f, opts, cur, true)));
 
   if (f.t === 'rand') {
-    const o = [{v: '1', label: 'Новый каждый раз'}, {v: '0', label: 'Тот же номер'}];
-    return block(pickHtml(f, o, v ? '1' : '0'), v ? 'Новый каждый раз' : 'Тот же номер',
-                 hint || 'тогда номер варианта не используется');
+    /* как «Seed» в остальных разделах: две кнопки с пояснением внутри, а не плашки «Да/Нет» */
+    const o = [{v: '1', label: 'Случайный - каждый раз новое видео'},
+               {v: '0', label: 'Фиксированный - тот же вариант снова'}];
+    return block(pickHtml(f, o, v ? '1' : '0'), v ? 'Случайный' : 'Фиксированный',
+                 hint || 'Одинаковый номер + одинаковые настройки = тот же результат.');
   }
   if (f.t === 'bool') return pair2([{v: '1', label: 'Да'}, {v: '0', label: 'Нет'}], v ? '1' : '0', v ? 'Да' : 'Нет');
   if (f.t === 'sel' || f.t === 'preset') {
@@ -796,15 +798,14 @@ const panel = kind => {
    карточки (они складываются под кат, как везде), справа - окно результата с кнопками пуска. */
 const card = kind => {
   const p = PAGE[kind], icon = kind === 'icon';
-  return `<div class="head"><div><h1>${p.title}</h1><p>${p.how}</p></div>
-      <div class="mode-pill"><i></i><span id="${p.view}-pill">…</span></div></div>
-    ${icon ? `<div class="seg mk-out" id="${p.view}-outs" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"></div>
+  return `<div class="head"><div><h1>${p.title}</h1><p>${p.how}</p></div></div>
+    ${icon ? `<div class="seg mk-out" id="${p.view}-outs"></div>
       <div class="hint" id="${p.view}-out-note" hidden></div>` : ''}
     <div class="note mk-need" id="${p.view}-need"><div class="hint">Проверяю, что установлено…</div></div>
     <div class="grid">
       <div class="col">
         <div class="card"><div class="card-h"><h3><span class="n">1</span>Режим</h3>
-          <span class="hint">${icon ? 'откуда движение и что сохраняем' : 'какая модель строит сетку'}</span></div>
+          <span class="hint">${icon ? 'откуда движение и что сохраняем' : 'какая модель строит сетку'} · <b id="${p.view}-pill">…</b></span></div>
           <div class="row"><div class="row-l">${icon ? 'Откуда движение' : 'Какая модель'}</div>
             <div class="seg" id="${p.view}-modes" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"></div></div>
           <div class="hint" id="${p.view}-mode-note" hidden></div></div>
