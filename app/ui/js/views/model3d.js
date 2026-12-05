@@ -8,7 +8,7 @@
    качаются НЕ отсюда - они стоят строками в «Настройках» → «Модели», рядом с остальными
    моделями, с той же полосой прогресса и докачкой; отсюда до них одна кнопка. */
 
-import { $, esc, toast } from '../core/util.js';
+import { $, copyText, esc, newSeed, toast } from '../core/util.js';
 import { postJSON } from '../core/net.js';
 import { goTo, onNav } from '../core/tabs.js';
 import { promptHandlers, scenarioWindow } from '../ui/scenario.js';
@@ -495,11 +495,13 @@ const fieldHtml = f => {
   const pair2 = (opts, cur, at) => (hint ? block(pickHtml(f, opts, cur), at) : inline(pickHtml(f, opts, cur, true)));
 
   if (f.t === 'rand') {
-    /* как «Seed» в остальных разделах: две кнопки с пояснением внутри, а не плашки «Да/Нет» */
+    /* как Seed во всех режимах: две кнопки с пояснением внутри, а пояснение под ними
+       меняется вместе с выбором - оно объясняет и случайный, и фиксированный номер */
     const o = [{v: '1', label: 'Случайный - каждый раз новое видео'},
                {v: '0', label: 'Фиксированный - тот же вариант снова'}];
-    return block(pickHtml(f, o, v ? '1' : '0'), v ? 'Случайный' : 'Фиксированный',
-                 hint || 'Одинаковый номер + одинаковые настройки = тот же результат.');
+    return {pair: false, html: `<div class="mk-cell" data-row="${f.k}">
+        ${lab(v ? 'Случайный' : 'Фиксированный')}${pickHtml(f, o, v ? '1' : '0')}
+        <div class="hint" data-seedhint></div></div>`};
   }
   if (f.t === 'bool') return pair2([{v: '1', label: 'Да'}, {v: '0', label: 'Нет'}], v ? '1' : '0', v ? 'Да' : 'Нет');
   if (f.t === 'sel' || f.t === 'preset') {
@@ -532,6 +534,13 @@ const fieldHtml = f => {
     return block(`<div class="mk-c"><input type="range" id="mk-${f.k}" data-k="${f.k}" data-t="int"
         min="${lo}" max="${hi}" step="${f.step || 1}" value="${n}"></div>`, n, hint, true);
   }
+  /* номер варианта - тем же блоком, что и во всех режимах: поле плюс «Новый» и «Копировать» */
+  if (f.k === 'seed') return block(`<div class="path on"><input type="number" id="mk-${f.k}" data-k="${f.k}" data-t="int"
+      inputmode="numeric" value="${v === null || v === undefined ? '' : v}"
+      min="${lo === null || lo === undefined ? '' : lo}" max="${hi === null || hi === undefined ? '' : hi}"
+      step="${f.step || 1}">
+      <button type="button" class="btn" data-seed-new title="Случайный номер варианта">🎲 Новый</button>
+      <button type="button" class="btn" data-seed-copy title="Скопировать номер варианта">Копировать</button></div>`, '', hint, true);
   return block(`<div class="path on"><input type="number" id="mk-${f.k}" data-k="${f.k}" data-t="int"
       inputmode="numeric" value="${v === null || v === undefined ? '' : v}"
       min="${lo === null || lo === undefined ? '' : lo}" max="${hi === null || hi === undefined ? '' : hi}"
@@ -594,12 +603,29 @@ const fillFields = (kind, box, fs) => {
     /* «новый вариант каждый раз» делает номер варианта бессмысленным - убираем его вовсе,
        а не глушим: серое поле посреди списка выглядит как сломанное */
     const rand = box.querySelector('[data-k="rand"]'), seed = box.querySelector('[data-row="seed"]');
-    if (rand && seed) seed.hidden = (rand.querySelector('.on') || {}).dataset?.v === '1';
+    const on = rand && (rand.querySelector('.on') || {}).dataset?.v === '1';
+    if (rand && seed) seed.hidden = !!on;
+    /* пояснение под кнопками одно и то же во всех разделах и меняется вместе с выбором */
+    const h = box.querySelector('[data-seedhint]');
+    if (h) h.textContent = on
+      ? 'Одинаковый seed + одинаковые настройки = тот же результат. Удобно менять что-то одно и сравнивать. Понравившийся seed сохраняется в Библиотеке.'
+      : 'Каждый раз получается новый вариант. Понравившийся seed сохраняется в Библиотеке — потом его можно зафиксировать.';
   }
   /* Разметка та же - значит кнопки те же: только прячем номер варианта и выходим. Переклейка
     посреди нажатия выбивает кнопку из-под курсора, и нажатие теряется. */
   if (!setHtml(box, rows.join(''))) { shown(); return; }
   box.onclick = e => {
+    const inp = () => box.querySelector('input[data-k="seed"]');
+    if (e.target.closest('[data-seed-new]')) {
+      const i = inp();
+      if (i) { i.value = newSeed(); i.dispatchEvent(new Event('input', {bubbles: true})); }
+      return;
+    }
+    if (e.target.closest('[data-seed-copy]')) {
+      const i = inp();
+      copyText(String((i && i.value) || ''), 'Seed скопирован');
+      return;
+    }
     const b = e.target.closest('[data-k] button[data-v]');
     if (b) {
       const seg = b.parentElement;

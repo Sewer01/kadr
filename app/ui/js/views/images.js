@@ -1,5 +1,5 @@
 import { API, postJSON } from '../core/net.js';
-import { $, $$, confirmBox, esc, fmtDate, fmtTime, toast } from '../core/util.js';
+import { $, $$, confirmBox, copyText, esc, fmtDate, fmtTime, newSeed, toast } from '../core/util.js';
 import { IMG_PANELS, LIB, QUEUE, byId, registerViews } from '../core/state.js';
 import { goTo } from '../core/tabs.js';
 import { SZ_ROW, szWire } from '../ui/params.js';
@@ -215,12 +215,27 @@ export function imgPanel(el, o) {
 export function imgSeedBox(S) {
   return `<div class="row" style="margin-top:16px"><div class="row-l">Seed — «номер варианта»</div>
       <div class="seg" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)"><button data-sf="0">Случайный<small>каждый раз новое изображение</small></button><button data-sf="1">Фиксированный<small>тот же вариант снова</small></button></div>
-      <div class="path on" data-seedrow hidden><input data-seedin inputmode="numeric" spellcheck="false" placeholder="число, например 123456789"></div>
+      <div class="path on" data-seedrow hidden><input data-seedin inputmode="numeric" spellcheck="false" placeholder="число, например 123456789">
+        <button class="btn seed-new" type="button" title="Случайный номер варианта">🎲 Новый</button>
+        <button class="btn seed-copy" type="button" title="Скопировать номер варианта">Копировать</button></div>
+      <div class="hint" data-seedhint></div>
     </div>`;
 }
 export function imgSeedWire(root, S) {
-  const paint = () => { $$('[data-sf]', root).forEach(b => b.classList.toggle('on', (b.dataset.sf === '1') === !!S.seedFixed)); $('[data-seedrow]', root).hidden = !S.seedFixed; };
-  root.addEventListener('click', e => { const b = e.target.closest('[data-sf]'); if (b) { S.seedFixed = b.dataset.sf === '1'; paint(); } });
+  const paint = () => {
+    $$('[data-sf]', root).forEach(b => b.classList.toggle('on', (b.dataset.sf === '1') === !!S.seedFixed));
+    $('[data-seedrow]', root).hidden = !S.seedFixed;
+    const h = $('[data-seedhint]', root);
+    if (h) h.textContent = S.seedFixed
+      ? 'Одинаковый seed + одинаковые настройки и промпт = одинаковое изображение. Удобно менять что-то одно и сравнивать. Понравившийся seed сохраняется в Библиотеке.'
+      : 'Каждый раз получается новый вариант. Понравившийся seed сохраняется в Библиотеке — потом его можно зафиксировать.';
+  };
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-sf]');
+    if (b) { S.seedFixed = b.dataset.sf === '1'; if (S.seedFixed && !S.seed) S.seed = newSeed(); paint(); return; }
+    if (e.target.closest('.seed-new')) { S.seed = newSeed(); paint(); return; }
+    if (e.target.closest('.seed-copy')) copyText(String(S.seed || ''), 'Seed скопирован');
+  });
   $('[data-seedin]', root).oninput = e => { S.seed = e.target.value.replace(/\D/g, ''); e.target.value = S.seed; };
   paint();
 }
