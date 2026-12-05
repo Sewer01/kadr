@@ -72,9 +72,11 @@ ICON_MODES = {
 # поступает автор - workflows.py её сборки, где outputs просто удаляются из копии графа).
 ICON_OUTS = {
     "icons": {"title": "Иконки и персонажи",
-              "what": "кадры PNG, анимированный WEBP и стикер - всё, что сохраняет граф"},
+              "what": "кадры PNG, анимированный WEBP и стикер - всё, что сохраняет граф; "
+                      "анимация считается та же, просто сохраняем сразу три файла"},
     "tg": {"title": "Стикеры для Telegram",
-           "what": "только WebM-стикер: прозрачный фон, 512 px, до 256 КБ, до 3 секунд"},
+           "what": "та же анимация, но в расчёте остаётся только WebM-стикер: кадры и WEBP "
+                   "вырезаются до пуска, поэтому быстрее; прозрачный фон, до 3 секунд, до 256 КБ"},
 }
 TG_HIDE = ("dur", "sizeorig", "size", "speed")   # стикер сам знает свои размеры; "side" здесь
 # не прячем: это его единственная настоящая настройка размера (256 или 512)
@@ -481,6 +483,16 @@ def _mk_fields_ui(key, graph, root_out="", tg=False, sub=""):
     for d in FIELDS.get(key, ()):
         if tg and d["k"] in TG_HIDE:
             continue
+        if tg and d["k"] == "mdur":
+            # Telegram не берёт дольше 3 секунд: варианты «5» и «10» в этом режиме значили бы
+            # «посчитать кадры, которые в файл всё равно не попадут»
+            d = dict(d, opts=tuple(("auto", "Как в ролике, но не дольше 3 секунд")
+                                   if str(o[0]) == "auto" else o
+                                   for o in d["opts"] if str(o[0]) in ("auto", "3")),
+                     hint="Telegram держит 3 секунды - лишние кадры не считаем")
+        if tg and d["k"] == "mside":
+            d = dict(d, label="Размер стикера",
+                     hint="сторона кадра для расчёта; сам стикер Telegram сожмёт до 256 КБ")
         nid, fld = (d["w"][0] if d.get("w") else (None, None))
         cur = ((graph.get(nid) or {}).get("inputs") or {}).get(fld) if nid else None
         if isinstance(cur, list):
@@ -1273,7 +1285,8 @@ class MakerMixin:
             # поля этого режима пишут уже в склеенный граф: узел номера варианта рождается при
             # добавлении графа «Референсов», до этого писать в него некуда
             graph, err, sub = await self._mk_motion_graph(graph, got if isinstance(got, dict) else {},
-                                                          fname, data, *(bodies.get("ref") or ("", b"")))
+                                                          fname, data, *(bodies.get("ref") or ("", b"")),
+                                                          tg=(outk == "tg"))
             if err is not None:
                 return err
         if isinstance(got, dict):
@@ -1414,7 +1427,7 @@ class MakerMixin:
                 % (dur or 0, w, h, len(g)))
         return g, None, "значок из ролика · %.0f с · %d×%d · без генерации" % (dur or 0, w, h)
 
-    async def _mk_motion_graph(self, graph, got, pic_name, pic, vid_name, vid):
+    async def _mk_motion_graph(self, graph, got, pic_name, pic, vid_name, vid, tg=False):
         """Сборка графа для «повтор движений из видео»: (граф, ошибка, подпись режима).
 
         Каждая ошибка названа словами - молча подставить режим «по картинке» вместо ролика
@@ -1442,6 +1455,10 @@ class MakerMixin:
         except ValueError:
             seconds = dur or 3.0
         seconds = min(10.0, max(3.0, seconds))
+        if tg and seconds > TG_SECONDS:
+            # Telegram держит 3 секунды: считать дольше означало бы гонять кадры, которые
+            # всё равно не попадут в стикер (записывающий узел обрывает ролик на трёх)
+            seconds = TG_SECONDS
         keep = 0
         if dur:
             # ролик короче того, что считает модель: лишние кадры выбрасываем, иначе значок
