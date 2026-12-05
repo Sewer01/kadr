@@ -91,6 +91,32 @@ TD_MODELS = (
      "size": 444_473_596, "repo": "Comfy-Org/BiRefNet", "page": "https://huggingface.co/Comfy-Org/BiRefNet"},
 )
 TD_GB = round(sum(m["size"] for m in TD_MODELS) / 1e9, 1)
+# Второй режим 3D - «Точно» (TripoSplat). У автора оба графа появились одним коммитом, мы же
+# взяли только Trellis, поэтому в разделе был один режим вместо двух. «Точно» ближе к картинке
+# и передаёт мелкие детали, считается быстрее и весит втрое меньше, но поверхность выходит
+# грубее; «Чисто» - наоборот, гладкая, зато 8 ГБ и дольше. Файлы у них разные, поэтому список
+# отдельный; BiRefNet общий и в «Настройках» не удваивается (роль td2_bg отдельная, файл тот же).
+TD_EXACT_GRAPH = "graphs3d/triposplat.json"
+# узлы, которых нет в ядре у этого режима: свои два узла сохранения те же, что у «Чисто»
+TD_EXACT_CLASSES = ("SSave3D", "SMeshClay")
+TD_MODELS_EXACT = (
+    {"role": "td2_unet", "folder": "diffusion_models", "file": "triposplat_fp16.safetensors",
+     "title": "3D «Точно» — основная модель TripoSplat (форма предмета)",
+     "size": 741_106_994, "repo": "VAST-AI/TripoSplat", "page": "https://huggingface.co/VAST-AI/TripoSplat"},
+    {"role": "td2_clip", "folder": "clip_vision", "file": "dino_v3_vit_h.safetensors",
+     "title": "3D «Точно» — зрение модели (DINOv3 vit-h, читает картинку)",
+     "size": 1_681_247_696, "repo": "VAST-AI/TripoSplat", "page": "https://huggingface.co/VAST-AI/TripoSplat"},
+    {"role": "td2_vae", "folder": "vae", "file": "triposplat_vae_decoder_fp16.safetensors",
+     "title": "3D «Точно» — сжатие формы (VAE-декодер)",
+     "size": 576_148_442, "repo": "VAST-AI/TripoSplat", "page": "https://huggingface.co/VAST-AI/TripoSplat"},
+    {"role": "td2_img", "folder": "vae", "file": "flux2-vae.safetensors",
+     "title": "3D «Точно» — сжатие картинки (VAE)",
+     "size": 336_213_556, "repo": "VAST-AI/TripoSplat", "page": "https://huggingface.co/VAST-AI/TripoSplat"},
+    {"role": "td2_bg", "folder": "background_removal", "file": "birefnet.safetensors",
+     "title": "3D «Точно» — вырезание фона перед расчётом (BiRefNet)",
+     "size": 444_473_596, "repo": "Comfy-Org/BiRefNet", "page": "https://huggingface.co/Comfy-Org/BiRefNet"},
+)
+TD_GB_EXACT = round(sum(m["size"] for m in TD_MODELS_EXACT) / 1e9, 1)
 # интерфейс не должен угадывать по префиксу роли, какие файлы относятся к играм и анимации:
 # список идёт в статус, и «Настройки» рисуют из него отдельную группу. Собирается ниже, когда
 # каталогу известны и файлы 3D, и файлы «2D анимации» - разделы собираются одним местом
@@ -687,13 +713,18 @@ DEFAULT_CHOICE = {"h3img_unet": "w4a8", "h3img_vae": "fp16", "fast_unet": "int8"
 # MODE_ROLES их нет), поэтому ни одна установка их не качает, ни одна оценка «добавить режим» их
 # не считает и ни один раздел из-за них не ругается на нехватку: в списке они помечены
 # «по желанию», как LoRA, которые ставят по желанию.
-for _t3d in TD_MODELS:
+for _t3d in TD_MODELS + TD_MODELS_EXACT:
+    # BiRefNet у обоих режимов один и тот же файл: второй строкой в «Моделях» он висеть не
+    # должен, человек бы скачивал 444 МБ дважды. Готовность режима при этом проверяет файл
+    # по имени, поэтому «Точно» его видит, даже если роль не зарегистрирована.
+    if _t3d["role"] == "td2_bg":
+        continue
     VARIANTS[_t3d["role"]] = {"full": _m(_t3d["repo"], _t3d["folder"] + "/" + _t3d["file"],
                                          round(_t3d["size"] / 1e9, 2), _t3d["folder"])}
     VARIANTS[_t3d["role"]]["full"]["size"] = _t3d["size"]   # точный размер, а не округлённые гигабайты
     ROLE_TITLES[_t3d["role"]] = _t3d["title"]
     DEFAULT_CHOICE[_t3d["role"]] = "full"
-MODE_OPTIONAL["td"] = [m["role"] for m in TD_MODELS]
+MODE_OPTIONAL["td"] = [m["role"] for m in TD_MODELS] + [m["role"] for m in TD_MODELS_EXACT if m["role"] != "td2_bg"]
 
 # Файл «2D анимации» регистрируется точно так же: строкой в «Настройках» → «Модели», с той же
 # полосой прогресса и докачкой. Подпапка MinimaxH3 в имени совпадает с тем, что просит граф,
@@ -707,7 +738,9 @@ for _icn in ICON_MODELS:
 MODE_OPTIONAL["icon"] = [m["role"] for m in ICON_MODELS]
 # группа «Модели и анимация для игр»: файлы обоих разделов вместе, чтобы разделы собирались
 # одним местом и одной кнопкой «Скачать комплект»
-GAME_ROLES = tuple(m["role"] for m in TD_MODELS) + tuple(m["role"] for m in ICON_MODELS)
+GAME_ROLES = (tuple(m["role"] for m in TD_MODELS)
+              + tuple(m["role"] for m in TD_MODELS_EXACT if m["role"] != "td2_bg")
+              + tuple(m["role"] for m in ICON_MODELS))
 
 
 PROFILES = {

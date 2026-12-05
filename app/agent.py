@@ -93,7 +93,11 @@ IMAGE_SKILLS = {"plist": "krea-2", "krea": "krea-2", "fluxt": "flux2-klein", "h3
                   "h3e": "minimax-h3-image", "qwent": "qwen-image-2-1-director-prompt",
                 "qwen": "qwen-image-2-1-director-prompt", "sheet": "karta-personazha", "sheet6": "karta-personazha",
                 "story": "storyboard"}
-AGENT_TARGETS = ("video", "lipsync", "refs", "actor", "swap", "action", "actionsc", "long", "clipsc") + tuple(IMAGE_SKILLS)
+AGENT_TARGETS = ("video", "lipsync", "refs", "actor", "swap", "action", "actionsc", "long", "clipsc",
+                 # значок: тот же промт движка, что у видео, но свои правила - петля, один герой,
+                 # ровный фон под вырезание; в IMAGE_SKILLS его нет, поэтому скиллы картинки к нему
+                 # не подключаются
+                 "icon") + tuple(IMAGE_SKILLS)
 # long extra reference files that would not fit next to the rest into the model's context
 SKIP_REFS = {"platform-adapters.md"}   # про облачные Seedance/Kling: в локальной версии их нет
 
@@ -321,6 +325,26 @@ def system_prompt(skills_text, target, ctx, editing=True):
             "- Звук берётся из аудио пользователя, поэтому `overall_soundscape: N/A` и `non_diegetic_music: N/A`, "
             "если пользователь не просит иначе.\n"
             "- Рот говорящего должен оставаться видимым, без больших поворотов головы.")
+    elif target == "icon":
+        mode_rules = (
+            "Режим приложения: «2D анимация» - короткий зацикленный значок (1-5 с, 24 кадра в секунду) "
+            "из ОДНОЙ референс-картинки героя.\n"
+            "- Ответ - ОДИН абзац промпта на английском: без разметки, без сцен, без тегов <Picture 1>, "
+            "без трёх полей H3 и без пояснений. Программа вставляет этот текст прямо в узел модели.\n"
+            "- Первая строка ровно: `For the target video, at 0.00 seconds:`. Со второй строки: "
+            "`integrated_multimodal_description: ` и дальше текст одним потоком.\n"
+            "- Герой уже есть на картинке: не описывай его заново, назови коротко (the goblin, the girl) "
+            "и пиши только ДВИЖЕНИЕ - что происходит и чем заканчивается.\n"
+            "- Это петля: движение возвращается в исходную позу к последнему кадру, и скажи это прямо "
+            "(`returns to the exact starting pose at the last frame`).\n"
+            "- Кадр неподвижен: `The camera is completely static, locked off, full-body shot`, герой "
+            "остаётся на том же месте и того же размера в кадре.\n"
+            "- Фон - под вырезание: `The background is a perfectly flat, uniform, saturated pure blue "
+            "#0000FF in every single frame` (если человек просил зелёный - `pure green #00FF00`), без пола, "
+            "теней, градиента и виньетки.\n"
+            "- Одно читаемое движение на значок: взмах, наклон, поворот головы, шаг на месте. Сюжет из "
+            "трёх действий в 3 секунды не влезает - предложи лучше два значка.\n"
+            "- Свечения и подсветки нет, если человек не просил иначе: `no halo, no glow, no light rays`.")
     elif target == "actor":
         voice = ctx.get("voice")
         variant = ("ВАРИАНТ 1 (с голос-референсом): в разделе загружен образец голоса, поэтому у говорящих строка ролей с `@audio1`, "

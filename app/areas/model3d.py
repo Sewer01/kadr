@@ -54,10 +54,41 @@ ICON_MODES = {
     },
 }
 
+# Два режима 3D - те же два, что у автора графов: «Чисто» (Trellis 2) и «Точно» (TripoSplat).
+# Мы взяли только Trellis, поэтому в разделе был один режим вместо двух. Они не заменяют друг
+# друга: один делает гладкую поверхность и съедает мелочи, другой держит форму и мелкие детали,
+# но поверхность у него грубее. Файлы моделей, узлы и настройки у них разные.
+TD_MODES = {
+    "clean": {
+        "title": "Чисто",
+        "what": "Гладкая и аккуратная поверхность: Trellis 2 ведёт предмет в три прохода и "
+                "полирует форму.",
+        "pros": "поверхность чистая, без крупки - такую приятно открыть в Blender или отдать "
+                "печатнику; фон можно взять прозрачностью своей картинки",
+        "cons": "файлов на 8 ГБ, считается дольше и просит больше видеопамяти; мелкие детали - "
+                "надписи, тонкие пальцы - сглаживает",
+        "need": "нужны 4 файла моделей на 8 ГБ; узел сохранения - тот же, что у «Точно»",
+        "graph": catalog.TD_GRAPH, "fields": "td", "models": catalog.TD_MODELS,
+    },
+    "exact": {
+        "title": "Точно",
+        "what": "Ближе к картинке: TripoSplat держит форму и мелкие детали, которые «Чисто» "
+                "сглаживает.",
+        "pros": "обычно считается быстрее и весит втрое меньше (3,8 ГБ); видно мелкие детали "
+                "картинки - рельеф, узор, тонкие части",
+        "cons": "поверхность грубее, заметна зернистость; фон убирается всегда - прозрачность "
+                "своей картинки здесь не взять",
+        "need": "нужны 4 файла моделей на 3,8 ГБ (BiRefNet общий с «Чисто»); узел сохранения "
+                "тот же",
+        "graph": catalog.TD_EXACT_GRAPH, "fields": "td-exact", "models": catalog.TD_MODELS_EXACT,
+    },
+}
+
 KINDS = {
     # 3D: узел сохранения из пакета catalog.TD_PACK, четыре файла моделей на catalog.TD_GB ГБ
     "td": {"title": "3D-модель из картинки", "graph": catalog.TD_GRAPH, "classes": catalog.TD_CLASSES,
            "models": catalog.TD_MODELS, "packs": (catalog.TD_PACK,), "own": (), "make": True, "sub": "3D",
+           "modes": TD_MODES,
            "fields": "td",
            "note": ""},
     # значки: граф большой (131 нода) и просит четыре узла, которых нет в ядре: два - свои
@@ -109,6 +140,38 @@ FIELDS = {
         {"k": "rand", "t": "rand", "label": "Новый вариант каждый раз", "w": (("329", "value"),),
          "hint": "тогда номер варианта не используется"},
         {"k": "seed", "t": "int", "label": "Номер варианта", "w": (("329", "value"),),
+         "min": 0, "max": 9_000_000_000_000_000, "step": 1},
+    ),
+    # «Точно» (TripoSplat): те же вопросы к человеку, что у «Чисто», но узлы другие - поля
+    # смотрят в свой граф. «Размер картинки» здесь делает узел подготовки картинки, «подробность
+    # формы» - узел превращения гауссиан в сетку, «качество расчёта» - один сэмплер вместо трёх.
+    # Поля «убирать фон» и «вариантов за пуск» нет: фон этот режим убирает всегда, а батча в
+    # графе нет вовсе - врать галкой, которая ни на что не влияет, мы не будем.
+    "td-exact": (
+        {"k": "pic", "t": "sel", "label": "Размер картинки", "w": (("107:2", "size"),),
+         "opts": ((512, "512 - быстрее"), (768, "768"), (1024, "1024 - подробнее")),
+         "hint": "картинку перед расчётом приводят к этому размеру"},
+        {"k": "form", "t": "sel", "label": "Подробность формы", "w": (("107:76", "resolution"),),
+         "opts": ((192, "192 - быстро"), (256, "256"), (384, "384 - обычно"), (512, "512"),
+                  (768, "768 - очень подробно")),
+         "hint": "сетка, из которой собирают форму: больше - дольше и больше видеопамяти"},
+        {"k": "gauss", "t": "sel", "label": "Запас формы (гауссиан)", "w": (("107:55", "num_gaussians"),),
+         "opts": ((131072, "131 тыс. - легче"), (262144, "262 тыс. - обычно"), (524288, "524 тыс. - подробнее")),
+         "hint": "из этого набора строят сетку: больше - точнее мелкие детали и дольше"},
+        {"k": "mesh", "t": "sel", "label": "Плотность сетки", "w": (("107:100", "resolution"),),
+         "opts": ((256, "256 - грубо"), (384, "384"), (512, "512 - подробно"), (768, "768 - очень долго")),
+         "hint": "плотнее - тяжелее файл и дольше"},
+        {"k": "faces", "t": "int", "label": "Граней в итоговой модели", "w": (("107:101", "target_face_count"),),
+         "min": 0, "max": 2_000_000, "step": 10_000, "hint": "0 - не ограничивать"},
+        {"k": "crease", "t": "int", "label": "Сглаживание рёбер, градусов", "w": (("107:102", "crease_angle"),),
+         "min": 0, "max": 180, "step": 5, "hint": "30 - держать острые рёбра, 180 - всё мягко"},
+        {"k": "quality", "t": "preset", "label": "Качество расчёта", "opts": (
+            ("fast", "Быстрее: 10 шагов", (("107:6", "steps", 10),)),
+            ("normal", "Обычно: 20 шагов", (("107:6", "steps", 20),)),
+            ("slow", "Чище: 30 шагов", (("107:6", "steps", 30),)))},
+        {"k": "rand", "t": "rand", "label": "Новый вариант каждый раз", "w": (("106", "value"),),
+         "hint": "тогда номер варианта не используется"},
+        {"k": "seed", "t": "int", "label": "Номер варианта", "w": (("106", "value"),),
          "min": 0, "max": 9_000_000_000_000_000, "step": 1},
     ),
     "icon": (
@@ -503,7 +566,9 @@ def _mk_mode_view(kind, mode):
     «Повтор движений из видео» просит два узла сверх обычных (референсы и чтение видео) и пакет
     VideoHelperSuite, но НЕ просит модель «первый и последний кадр»: её ветка в этом режиме не
     считается. Сказать человеку «скачай 21 ГБ», когда эти файлы не нужны, - значит соврать.
-    Файлы же режима лежат в группе «Референсы»: те же модель и энкодер, что у «Клипа»."""
+    Файлы же режима лежат в группе «Референсы»: те же модель и энкодер, что у «Клипа».
+    У 3D режимы устроены иначе: это не надстройка, а другой граф целиком - свои узлы, свои
+    файлы моделей и свой список настроек, поэтому режим может сам назвать граф и файлы."""
     m = (kind.get("modes") or {}).get(mode) or {}
     packs = list(kind.get("packs") or ())
     if m.get("vhs"):
@@ -511,17 +576,26 @@ def _mk_mode_view(kind, mode):
         if v:
             packs.append(v)
     return {"mode": mode, "fields": m.get("fields") or kind.get("fields") or "icon",
-            "classes": tuple(kind["classes"]) + tuple(m.get("classes") or ()),
+            "graph": m.get("graph") or kind["graph"],
+            "classes": tuple(m["classes"]) if m.get("classes") and m.get("own_classes")
+                       else tuple(kind["classes"]) + tuple(m.get("classes") or ()),
             "packs": tuple(packs), "own": tuple(kind.get("own") or ()),
-            "models": () if m.get("no_models") else tuple(kind.get("models") or ()),
+            "models": () if m.get("no_models")
+                      else (tuple(m["models"]) if m.get("models") else tuple(kind.get("models") or ())),
             "core": tuple(m.get("core") or ())}
+
+
+def _mk_default_mode(kind):
+    """Режим по умолчанию - первый в списке раздела: у значков это «по картинке», у 3D -
+    «Чисто» (Trellis), тот единственный режим, который в разделе был раньше."""
+    return next(iter(kind.get("modes") or {}), "image")
 
 
 class MakerMixin:
     """Методы области «maker»: готовность режима и запуск 3D-графа."""
 
-    def _maker_graph(self, kind):
-        p = ROOT / kind["graph"]
+    def _maker_graph(self, kind, path=None):
+        p = ROOT / (path or kind["graph"])
         if not p.is_file():
             return None
         return json.loads(p.read_text(encoding="utf-8"))
@@ -573,12 +647,13 @@ class MakerMixin:
         kind = KINDS.get(key)
         if not kind:
             return web.json_response({"error": "Не знаю такой режим"}, status=400)
-        if self._maker_graph(kind) is None:
-            return web.json_response({"error": "Файл графа не найден: " + kind["graph"]}, status=404)
-        mode = (req.query.get("mode") or "image").strip().lower()
+        mode = (req.query.get("mode") or "").strip().lower()
         if mode not in (kind.get("modes") or {}):
-            mode = "image"
+            mode = _mk_default_mode(kind)
         mv = _mk_mode_view(kind, mode)
+        graph = self._maker_graph(kind, mv["graph"])
+        if graph is None:
+            return web.json_response({"error": "Файл графа не найден: " + mv["graph"]}, status=404)
         if mode == "motion" and not self.model_names:
             try:
                 await self.resolve_models()
@@ -607,7 +682,7 @@ class MakerMixin:
             "kind": key, "title": kind["title"], "note": note, "nodes": nodes, "models": models,
             "mode": mode, "modes": modes, "mode_files": extra,
             "mode_note": (kind.get("modes") or {}).get(mode, {}).get("need", ""),
-            "fields": _mk_fields_ui(mv["fields"], self._maker_graph(kind)),
+            "fields": _mk_fields_ui(mv["fields"], graph),
             "gb": round(sum(m["size"] for m in mv["models"]) / 1e9, 1)
                   + round(sum(f["gb"] for f in extra), 1),
             "own": sorted(own),
@@ -653,9 +728,9 @@ class MakerMixin:
         kind = KINDS.get(key)
         if not kind or not (kind.get("own") or kind.get("packs")):
             return web.json_response({"error": "В этом режиме ставить узлы не нужно"}, status=400)
-        mode = (req.query.get("mode") or "image").strip().lower()
+        mode = (req.query.get("mode") or "").strip().lower()
         if mode not in (kind.get("modes") or {}):
-            mode = "image"
+            mode = _mk_default_mode(kind)
         mv = _mk_mode_view(kind, mode)
         root = self.comfy_root()
         if not root:
@@ -952,9 +1027,9 @@ class MakerMixin:
             return web.json_response({"error": "Этот режим пока только показывает готовность"}, status=400)
         if not self.comfy_root():
             return web.json_response({"error": "Папка ComfyUI не найдена"}, status=409)
-        mode = (req.query.get("mode") or "image").strip().lower()
+        mode = (req.query.get("mode") or "").strip().lower()
         if mode not in (kind.get("modes") or {}):
-            mode = "image"
+            mode = _mk_default_mode(kind)
         mv = _mk_mode_view(kind, mode)
         bodies = await self._maker_bodies(req)
         fname, data = bodies.get("file") or ("", b"")
@@ -972,7 +1047,7 @@ class MakerMixin:
             return web.json_response({"error": "Не хватает файлов моделей (" + str(kind_gb(mv["models"]))
                                       + " ГБ): " + ", ".join(lost)
                                       + ". Они скачиваются кнопками в «Настройках» → «Модели»."}, status=409)
-        graph = self._maker_graph(kind)
+        graph = self._maker_graph(kind, mv["graph"])
         # сначала настройки страницы, потом подгонка файлов: если человек попросил ускорение,
         # а файла ускорения нет, подгонка имеет право передумать и сказать об этом вслух
         try:
