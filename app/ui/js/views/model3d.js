@@ -519,14 +519,21 @@ const fieldHtml = f => {
   /* папку человек берёт кнопкой: в Windows это обычное окно выбора папки. Пустое поле - обычная
      папка программы; кнопка «Обычная» появляется, как только выбрали свою */
   if (f.t === 'folder') {
-    const cur = String(v || ''), def = String(f.def || '');
-    return block(`<div class="mk-c"><div class="path on"><input id="mk-${f.k}" data-k="${f.k}" data-t="text"
-          value="${esc(cur)}" spellcheck="false" placeholder="обычная папка программы"></div>
-        <button type="button" class="btn mini" data-pick="mk-${f.k}" data-start="${esc(f.start || '')}"
-          data-under="${esc(f.under || '')}"
-          title="${esc(f.under ? 'папка внутри папки вывода ComfyUI' : 'любая папка на вашем диске')}">Выбрать…</button>
-        <button type="button" class="btn mini" data-reset="mk-${f.k}" data-def="${esc(def)}"
-          ${cur === def ? 'hidden' : ''}>Обычная</button></div>`, '', hint);
+    const cur = String(v || ''), def = String(f.def || ''), path = String(f.path || '');
+    /* путь по умолчанию показан прямо в поле: человеку важно видеть, КУДА ляжет файл,
+       а не гадать по слову «обычная». Пустое поле значит то же самое - программа подставит
+       этот путь, поэтому вводить его не нужно. */
+    return {pair: false, html: `<div class="mk-cell mk-folder" data-row="${f.k}">
+        <div class="row-l">${esc(f.label)}</div>
+        <div class="mk-folder-row"><input id="mk-${f.k}" data-k="${f.k}" data-t="text"
+            value="${esc(cur)}" spellcheck="false" title="${esc(path)}"
+            placeholder="${esc(path || 'обычная папка программы')}">
+          <button type="button" class="btn mini" data-pick="mk-${f.k}" data-start="${esc(f.start || '')}"
+            data-under="${esc(f.under || '')}"
+            title="${esc(f.under ? 'папка внутри папки вывода ComfyUI' : 'любая папка на вашем диске')}">Выбрать…</button>
+          <button type="button" class="btn mini" data-reset="mk-${f.k}" data-def="${esc(def)}"
+            ${cur === def ? 'hidden' : ''}>Обычная</button></div>
+        ${hint ? `<div class="hint">${esc(hint)}</div>` : ''}</div>`};
   }
   if (f.t === 'text') return block(`<div class="path on"><input id="mk-${f.k}" data-k="${f.k}" data-t="text"
       value="${esc(v || '')}" spellcheck="false"></div>`, '');

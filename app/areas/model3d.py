@@ -168,7 +168,7 @@ FIELDS = {
         {"k": "crease", "t": "int", "label": "Сглаживание рёбер, градусов", "w": (("332:238", "crease_angle"),),
          "min": 0, "max": 180, "step": 5, "hint": "30 - держать острые рёбра, 180 - всё мягко"},
         {"k": "outfolder", "t": "folder", "label": "Папка для модели", "w": (("342", "folder"),),
-         "hint": "пусто - обычная папка программы; кнопка открывает окно Windows"},
+         "hint": "это папка по умолчанию; кнопка открывает окно Windows и можно выбрать другую"},
         {"k": "bg", "t": "bool", "label": "Убирать фон автоматически", "w": (("332:248", "switch"),),
          "hint": "выключите, чтобы взять прозрачность самой картинки"},
         {"k": "quality", "t": "preset", "label": "Качество расчёта", "opts": (
@@ -206,7 +206,7 @@ FIELDS = {
         {"k": "crease", "t": "int", "label": "Сглаживание рёбер, градусов", "w": (("107:102", "crease_angle"),),
          "min": 0, "max": 180, "step": 5, "hint": "30 - держать острые рёбра, 180 - всё мягко"},
         {"k": "outfolder", "t": "folder", "label": "Папка для модели", "w": (("116", "folder"),),
-         "hint": "пусто - обычная папка программы; кнопка открывает окно Windows"},
+         "hint": "это папка по умолчанию; кнопка открывает окно Windows и можно выбрать другую"},
         {"k": "quality", "t": "preset", "label": "Качество расчёта", "opts": (
             ("fast", "Быстрее: 10 шагов", (("107:6", "steps", 10),)),
             ("normal", "Обычно: 20 шагов", (("107:6", "steps", 20),)),
@@ -461,12 +461,13 @@ def _mk_set_fields(key, graph, got, fixes):
                 _mk_write(graph, nid, fld, random.randint(1, 9_000_000_000_000_000), d["label"], fixes)
 
 
-def _mk_fields_ui(key, graph, root_out="", tg=False):
+def _mk_fields_ui(key, graph, root_out="", tg=False, sub=""):
     """Те же описания для страницы: с текущим значением из графа, чтобы человек видел, что
     программа собирается отправить, а не общими словами. root_out - папка вывода ядра: она
     нужна полю «папка», чтобы кнопка открывалась в нужном месте. tg - режим стикера: настройки,
     которые стикер держит жёстко (размер, длительность, ускорение), человеку не показываем:
-    поле, которое ни на что не влияет, хуже, чем его отсутствие."""
+    поле, которое ни на что не влияет, хуже, чем его отсутствие. sub - подпапка вывода этого
+    режима: пустое поле папки означает именно её, и человек должен видеть путь целиком."""
     out = []
     for d in FIELDS.get(key, ()):
         if tg and d["k"] in TG_HIDE:
@@ -510,6 +511,19 @@ def _mk_fields_ui(key, graph, root_out="", tg=False):
             item["start"] = (os.path.dirname(str(cur)) if os.path.isabs(str(cur or ""))
                              else str(root_out or ""))
             item["def"] = str(cur or "")
+            # куда файл попадёт на самом деле, если поле не трогать: значки ядро кладёт в
+            # свою подпапку вывода, сетку - в подпапку режима ("3D")
+            here = os.path.normpath(root_out) if root_out else ""
+            mine = str(cur or "").strip()
+            if d.get("under"):
+                tail = mine or str(d.get("d") or "")
+                item["path"] = (os.path.normpath(os.path.join(here, tail))
+                                if here and tail else (tail or here))
+            elif mine and os.path.isabs(mine):
+                item["path"] = os.path.normpath(mine)
+            else:
+                item["path"] = (os.path.normpath(os.path.join(here, sub))
+                                if here and sub else here)
         out.append(item)
     return out
 
@@ -842,7 +856,8 @@ class MakerMixin:
                      [{"key": k, "title": v["title"], "what": v["what"]} for k, v in ICON_OUTS.items()]),
             "mode_note": (kind.get("modes") or {}).get(mode, {}).get("need", ""),
             "fields": _mk_fields_ui(mv["fields"], graph,
-                                    str(Path(_cr) / "ComfyUI" / "output") if _cr else "", outk == "tg"),
+                                    str(Path(_cr) / "ComfyUI" / "output") if _cr else "",
+                                    outk == "tg", kind.get("sub") or ""),
             "gb": round(sum(m["size"] for m in mv["models"]) / 1e9, 1)
                   + round(sum(f["gb"] for f in extra), 1),
             "own": sorted(own),

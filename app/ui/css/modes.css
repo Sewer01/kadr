@@ -712,6 +712,16 @@
 .mk-frame canvas,.mk-frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .mk-frame>div:not(.ip-empty){position:absolute;inset:0;display:grid;place-items:center;min-width:0}
 .mk-frame img{max-width:100%;max-height:100%}
+/* поле папки: длинный путь должен читаться - поле тянется до края колонки,
+   высота поля и кнопки одинаковая, отступ только между строками */
+.mk-folder .row-l{margin-bottom:6px}
+.mk-folder-row{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap}
+.mk-folder-row input{flex:1 1 320px;min-width:0;height:32px;padding:0 11px;outline:none;
+  background:var(--bg-2);border:1px solid var(--line);border-radius:10px;
+  font-family:var(--mono);font-size:12.5px}
+.mk-folder-row input::placeholder{color:var(--muted);opacity:1}
+.mk-folder-row .btn{height:32px;padding:0 13px;display:inline-flex;align-items:center}
+.mk-folder .hint{margin-top:6px}
 .mk-files{display:flex;gap:8px;align-items:flex-end;margin-top:10px}
 .mk-files .field{flex:1 1 auto;min-width:0}
 .mk-list{display:grid;gap:5px;margin-top:8px}
