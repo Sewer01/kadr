@@ -5,8 +5,10 @@ number is higher. 2.0.0 is the first release of the independent repository: the 
 follows the fork it grew from, and UPDATE_REPO below names the releases it looks at now.
 """
 
-APP_VERSION = "2.2.212"
+APP_VERSION = "2.2.213"
 UPDATE_REPO = "Sewer01/kadr"   # whose releases this program follows
+# 2.2.213: Клип: ближе 3 с к другой линии (и к краю трека) маркер не ставится и линия не
+#   едет - программа говорит почему, потому что короче 3 с сцена не собирается.
 # 2.2.212: Клип: длины сцен перекладываются внутри куска между линиями (начало сцены на
 #   маркере не двигается, длина ролика та же), движение линии меняет длины сцен сразу,
 #   флаг «Сохранить общее время клипа» - своим рядом под кнопками разметки, а не в «Сцены».

@@ -2136,6 +2136,19 @@ export function makeRefMode(cfg) {
        а привязка «линия j - граница k» остаётся: иначе сдвинутая линия на первом же
        движении «потеряла бы» свою сцену и куски переложились бы не туда. */
     root._markAnchors = () => anchorPairs(scSecs());
+    /* Меньше 3 с сцена не собирается, поэтому и кусок между линиями (как и от края
+       трека до линии) короче 3 с быть не может: такую линию не ставим и не пускаем в
+       это место при перетаскивании. Пустая строка - можно, строка - почему нельзя. */
+    const MARK_MIN = 3;
+    root._markMin = MARK_MIN;
+    root._markClash = (t, list, d) => {
+      if (!(d > 0)) return '';
+      const near = (list || []).map(x => Math.abs(x - t)).sort((a, b) => a - b)[0];
+      if (t < MARK_MIN) return 'от начала трека меньше ' + MARK_MIN + ' с';
+      if (d - t < MARK_MIN) return 'до конца трека меньше ' + MARK_MIN + ' с';
+      if (near != null && near < MARK_MIN) return 'до соседней линии меньше ' + MARK_MIN + ' с';
+      return '';
+    };
     /* Линию передвинули - длины сцен соседних кусков перекладываются тотчас: начало
        сцены на линии остаётся на линии, а длина клипа не меняется - у одного куска
        убавилось ровно столько, сколько прибавилось у следующего. Конец клипа держит
@@ -4404,7 +4417,7 @@ export function makeRefMode(cfg) {
         const bMark = document.createElement('button');
         bMark.className = 'btn mini'; bMark.type = 'button';
         bMark.textContent = '⚑ Маркер здесь';
-        bMark.title = 'Ставит красную линию ровно на жёлтую метку: с этой секунды начнётся следующая сцена. Кусок трека длиннее 25 секунд делится равными частями - начало всё равно остаётся на линии.';
+        bMark.title = 'Ставит красную линию ровно на жёлтую метку: с этой секунды начнётся следующая сцена. Кусок трека длиннее 25 секунд делится равными частями - начало всё равно остаётся на линии. Ближе 3 с к другой линии или к краю трека линию не пустим: короче сцена не соберётся, и программа скажет об этом.';
         const bClr = document.createElement('button');
         bClr.className = 'btn mini'; bClr.type = 'button';
         bClr.textContent = 'Убрать все маркеры';
@@ -4422,6 +4435,17 @@ export function makeRefMode(cfg) {
             : root._clMark != null
               ? 'метка на ' + fmt(root._clMark) + ' · «⚑ Маркер здесь» поставит сюда красную линию'
               : 'клик по волне (без протяжки) ставит жёлтую метку';
+          /* Жёлтая метка там, где линия встать не может, - тоже дело руки: сказать сразу,
+             а не тогда, когда человек уже нажал «⚑ Маркер здесь» и ничего не произошло. */
+          if (root._clMark != null && root._clPeaks) {
+            const bad = root._markClash(root._clMark,
+              (root._clMarks || []).filter(x => Math.abs(x - root._clMark) > 1), root._scTrack || 0);
+            if (bad) {
+              mInfo.textContent = 'здесь линию поставить нельзя: ' + bad
+                + ' (между линиями и от края трека нужно не меньше ' + root._markMin + ' с)';
+              bMark.disabled = true;
+            }
+          }
           /* Если в редакторе звука лежит вырезанный кусок, его линии к этой волне не
              относятся - сказать прямо, иначе человек ждёт сцен по ним и не понимает,
              почему их «не видно». */
@@ -4435,8 +4459,18 @@ export function makeRefMode(cfg) {
         };
         bMark.onclick = () => {
           if (root._clMark == null) return;
-          const t = root._clMark;
-          root._clMarks = [...(root._clMarks || []).filter(x => Math.abs(x - t) > 1), t].sort((a, b) => a - b);
+          const t = root._clMark, d = root._scTrack || 0;
+          /* Линия - начало сцены, а короче 3 с сцена не собирается: если место такое,
+             маркер не ставим и говорим почему, иначе человек потом ищет, куда делась
+             сцена, и ругает программу за «пропавший» кусок. */
+          const rest = (root._clMarks || []).filter(x => Math.abs(x - t) > 1);
+          const bad = root._markClash(t, rest, d);
+          if (bad) {
+            toast('Маркер не поставлен: ' + bad + '. Между линиями (и от края трека до линии) должно быть не меньше '
+              + root._markMin + ' с - короче сцена не соберётся. Поставьте линию подальше.');
+            return;
+          }
+          root._clMarks = [...rest, t].sort((a, b) => a - b);
           paintMarks();
         };
         bClr.onclick = () => { root._clMarks = []; paintMarks(); };
@@ -4461,8 +4495,15 @@ export function makeRefMode(cfg) {
         };
         const pullEdMarks = () => {
           const ed = edMarks(); if (!ed.length) return 0;
-          const have = (root._clMarks || []).slice();
-          const added = ed.filter(t => !have.some(x => Math.abs(x - t) <= 1));
+          const have = (root._clMarks || []).slice(), d = root._scTrack || 0;
+          const added = [];
+          /* Линия из редактора звука переезжает на волну только если кусок от неё не короче
+             3 с: иначе на треке появилась бы разметка, по которой сцена не строится. */
+          ed.forEach(t => {
+            if (have.some(x => Math.abs(x - t) <= 1) || added.some(x => Math.abs(x - t) <= 1)) return;
+            if (root._markClash(t, have.concat(added), d)) return;
+            added.push(t);
+          });
           if (added.length) root._clMarks = [...have, ...added].sort((a, b) => a - b);
           return added.length;
         };
@@ -4496,10 +4537,13 @@ export function makeRefMode(cfg) {
         /* Маркер не может перепрыгнуть через соседа: границы куска тогда не перепутаются,
            и подписи длительностей останутся на своих местах. */
         const moveMark = (i, ev) => {
-          const list = (root._clMarks || []).slice(), d = root._scTrack || 1;
-          const lo = (i > 0 ? list[i - 1] : 0) + 1, hi = (i < list.length - 1 ? list[i + 1] : d) - 1;
+          const list = (root._clMarks || []).slice(), d = root._scTrack || 1, mn = root._markMin;
+          /* Линию не пускаем ближе 3 с к соседу и к краю трека: короче куска сцена не
+             соберётся, а «непослушная» линия без объяснения выглядит как сломанная разметка. */
+          const lo = (i > 0 ? list[i - 1] : 0) + mn, hi = (i < list.length - 1 ? list[i + 1] : d) - mn;
           if (hi <= lo) return;
-          const v = Math.max(lo, Math.min(hi, at(ev)));
+          const want = at(ev), v = Math.max(lo, Math.min(hi, want));
+          if (v !== want) root._markBlocked = 1;   // рука тянет дальше, чем позволяет кусок в 3 с
           if (list[i] !== v) {
             list[i] = v; root._clMarks = list;
             /* Линия - это начало сцены, и вместе с ней едут длины соседних кусков:
@@ -4521,7 +4565,7 @@ export function makeRefMode(cfg) {
             /* Привязка «линия - граница сцены» снимается в момент, когда линию берут:
                иначе сдвинутая линия свою сцену потеряла бы, и куски переложились бы не туда. */
             root._markAnchor = root._markAnchors();
-            root._markDone = 0; root._markLeft = 0;
+            root._markDone = 0; root._markLeft = 0; root._markBlocked = 0;
             return;
           }
           pressX = ev.clientX; prevSel = root._clSel;
@@ -4543,7 +4587,10 @@ export function makeRefMode(cfg) {
                 ? 'Куски между линиями переложились, но ' + root._markLeft + ' с некуда деть: сцены куска упёрлись в свой предел (15 с, или 25 с с флагом «25 с»). Разбейте кусок ещё сценой или верните линию.'
                 : 'Длины сцен переложены по новой линии, длина клипа та же: ' + Math.round(root._clipSec || 0) + ' с. Начало сцены на линии не сдвинулось.');
             }
-            root._markDone = 0; root._markLeft = 0;
+            if (root._markBlocked) {
+              toast('Линия не пошла дальше: ближе ' + root._markMin + ' с к соседней линии или к краю трека кусок в сцену не соберётся.');
+            }
+            root._markDone = 0; root._markLeft = 0; root._markBlocked = 0;
             return;
           }
           if (dragging === null) return;
@@ -4560,7 +4607,7 @@ export function makeRefMode(cfg) {
         });
         /* Мышь отпустили вне волны: без этого линия осталась бы приклеена к курсору. */
         document.addEventListener('mouseup', () => {
-          if (dragMark != null) { dragMark = null; paintMarks(); root._markDone = 0; root._markLeft = 0; }
+          if (dragMark != null) { dragMark = null; paintMarks(); root._markDone = 0; root._markLeft = 0; root._markBlocked = 0; }
         });
         cv.addEventListener('dblclick', ev => {
           const mi = markNear(ev);
