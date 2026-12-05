@@ -610,9 +610,18 @@ export function boundsOf(cuts, dur0, maxSec) {
 /* Секунды для подписей: одна цифра после запятой и запятая, как человек пишет сам. */
 export function secTxt(v) { return (Math.round((+v || 0) * 10) / 10).toFixed(1).replace('.', ','); }
 
+/* Приборов на странице несколько - общий редактор, ряд фона ролика и аудио каждой сцены,
+   и все они AudioTrimmer. Кнопке «Сцены по маркерам» нужно найти линии где угодно: иначе
+   человек видит красную линию и получает «маркеров нет». trims - список живых приборов,
+   onAnyCuts - подписка на движение маркеров в любом из них. */
+export const trims = [];
+const cutWatch = [];
+export function onAnyCuts(fn) { if (typeof fn === 'function') cutWatch.push(fn); }
+
 export class AudioTrimmer {
   constructor(o = {}) {
     this.o = o;
+    trims.push(this);   // общий список: линии ищут по всем приборам, а не по одному
     // limit 0 means "no cap": the background of a whole film is longer than one scene
     this.limit = o.limit === 0 ? 0 : (o.limit || 15);
     this.onFile = o.onFile || (() => {});
@@ -726,6 +735,9 @@ export class AudioTrimmer {
   _cutsChanged() {
     this._sync();
     try { this.onCuts?.(this); } catch (e) { }
+    /* Хозяин клипа слушает линии во всех приборах сразу: рядов аудио на странице
+       несколько, и человек рисует там, где ему видно волну. */
+    cutWatch.forEach(fn => { try { fn(this); } catch (e) { } });
   }
   setMark(t) {
     if (!this.dur0) return;
