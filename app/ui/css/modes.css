@@ -692,6 +692,11 @@
 .mk-seed .path input{flex:1 1 auto}
 .mk-seed .hint{margin-top:2px}
 .mk-c input[type=number]{width:150px}
+/* ползунок со значением: тянется до окошка, окошко - размером с кнопку «Да/Нет» */
+.mk-c.mk-slide input[type=range]{flex:1 1 180px;min-width:120px;max-width:none}
+.mk-num{flex:none;min-width:43px;height:30px;padding:0 11px;display:inline-flex;align-items:center;
+  justify-content:center;border:1px solid var(--line-2);border-radius:999px;background:var(--bg-2);
+  font-family:var(--mono);font-size:13px;font-weight:700}
 .mk-c input[type=range]{flex:1 1 150px;max-width:280px}
 .mk-cell textarea{min-height:66px;width:100%}
 /* два числа подряд - в один ряд: «Граней в итоговой модели» и «Сглаживание рёбер» */

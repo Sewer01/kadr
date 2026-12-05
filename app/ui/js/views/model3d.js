@@ -545,10 +545,12 @@ const fieldHtml = f => {
       value="${esc(v || '')}" spellcheck="false"></div>`, '');
   const lo = f.min, hi = f.max;
   if (lo !== null && lo !== undefined && hi !== null && hi !== undefined && hi - lo <= 60) {
-    /* число с известными границами - ползунок, как «Длительность»: границы и смысл - в пояснении */
+    /* число с известными границами - ползунок: справа от него окошко с текущим значением
+       (то же окно по размеру, что кнопка «Да/Нет»), границы и смысл - в пояснении ниже */
     const n = Number(v) || 0;
-    return block(`<div class="mk-c"><input type="range" id="mk-${f.k}" data-k="${f.k}" data-t="int"
-        min="${lo}" max="${hi}" step="${f.step || 1}" value="${n}"></div>`, n, hint, true);
+    return block(`<div class="mk-c mk-slide"><input type="range" id="mk-${f.k}" data-k="${f.k}" data-t="int"
+        min="${lo}" max="${hi}" step="${f.step || 1}" value="${n}"
+        title="${esc(f.label)}"><output class="mk-num" for="mk-${f.k}">${n}</output></div>`, '', hint);
   }
   /* номер варианта - тем же блоком, что и во всех режимах: поле плюс «Новый» и «Копировать» */
   if (f.k === 'seed') return {pair: false, html: `<div class="mk-cell mk-seed" data-row="${f.k}">
@@ -661,8 +663,11 @@ const fillFields = (kind, box, fs) => {
   };
   box.oninput = e => {
     if (e.target.type === 'range') {
-      const lab = box.querySelector(`[data-for="${e.target.dataset.k}"]`);
-      if (lab) lab.textContent = e.target.value;
+      /* значение живёт в окошке рядом с ползунком: к нему глаз идёт с самого ползунка,
+         а не в конец строки заголовка */
+      const cell = e.target.closest('.mk-cell');
+      const num = cell && cell.querySelector('.mk-num');
+      if (num) num.textContent = e.target.value;
     }
     const cell = e.target.closest('[data-def]');      // выбрали свою папку - нужна кнопка «Обычная»
     if (cell) {
