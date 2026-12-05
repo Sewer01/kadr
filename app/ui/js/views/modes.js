@@ -1738,6 +1738,7 @@ export function makeRefMode(cfg) {
       /* Секунды сцен, как их выбрал человек (без округления под кадры): по этой сумме
          «Сохранить общее время клипа» понимает, сколько сцена только что забрала или отдала. */
       root._clipSec = all.reduce((q, c) => q + (+$('input[type=range]', c).value || 0), 0);
+      root._fitSliders && root._fitSliders();   // с флагом ползунки держат длину куска, без него - свободны
       const t = total(); $('.lm-total', root).textContent = `≈ ${Math.round(t)} с в итоге`; S.dur = Math.round(t);
       const dur = root._adur;
       const w = $('.lm-warn', root); if (w) { w.hidden = !(own && dur && st + t > dur + 0.5); w.textContent = `Аудио короче, чем нужно: ролик на ${Math.round(t)} с, а от выбранного места в треке осталось ${Math.max(0, Math.round(dur - st))} с. Сократите сцены или начните трек раньше.`; }
@@ -2148,6 +2149,41 @@ export function makeRefMode(cfg) {
       if (d - t < MARK_MIN) return 'до конца трека меньше ' + MARK_MIN + ' с';
       if (near != null && near < MARK_MIN) return 'до соседней линии меньше ' + MARK_MIN + ' с';
       return '';
+    };
+    /* С флагом «Сохранить общее время клипа» ползунок сцены не ездит мимо общей длины:
+       потолок ему - сколько могут отдать остальные сцены того же куска, пол - сколько они
+       могут принять. Без флага ползунок свободен, как был. Кусок, у которого оба конца на
+       линиях, держит длину между линиями, а не то, что набралось на карточках. */
+    root._fitSliders = () => {
+      const cards = $$('.sc', root);
+      if (!cards.length) return;
+      const keep = !!(root._keepLim && root._keepLim());
+      const secs = scSecs();
+      if (!keep) {
+        cards.forEach(c => { const r = $('input[type=range]', c); if (r) { r.min = '3'; r.max = String(window.sceneCap(c) || SCENE_MAX); } });
+        return;
+      }
+      const markAt = {};
+      anchorPairs(secs).forEach(o => { const m = (root._clMarks || [])[o.j]; if (m != null) markAt[o.k] = m; });
+      /* Секунда левой (правой) стороны куска: если сторона стоит на линии - секунда линии,
+         иначе - сколько секунд накопилось до этой границы на карточках. */
+      const sumTo = i => { let s = 0; for (let k = 0; k <= i && k < secs.length; k++) s += secs[k]; return s; };
+      const edge = i => i < 0 ? 0 : (markAt[i] != null ? markAt[i] : sumTo(i));
+      pieceRanges(secs).forEach(g => {
+        const len = Math.max(3 * (g.to - g.from + 1), edge(g.to) - edge(g.from - 1));
+        let otherCap = 0;
+        for (let j = g.from; j <= g.to; j++) otherCap += window.sceneCap(cards[j]) || SCENE_MAX;
+        for (let i = g.from; i <= g.to; i++) {
+          const r = $('input[type=range]', cards[i]); if (!r) continue;
+          const cap = window.sceneCap(cards[i]) || SCENE_MAX;
+          const hi = Math.max(3, Math.min(cap, len - 3 * (g.to - g.from)));
+          const give = otherCap - (window.sceneCap(cards[i]) || SCENE_MAX);
+          const lo = Math.max(3, Math.min(hi, len - give));
+          r.min = String(lo); r.max = String(hi);
+          if (+r.value > hi) r.value = String(hi);
+          if (+r.value < lo) r.value = String(lo);
+        }
+      });
     };
     /* Линию передвинули - длины сцен соседних кусков перекладываются тотчас: начало
        сцены на линии остаётся на линии, а длина клипа не меняется - у одного куска
@@ -4077,6 +4113,7 @@ export function makeRefMode(cfg) {
         kl.style.cssText = 'display:inline-flex;gap:6px;align-items:center;white-space:nowrap';
         const kc = document.createElement('input');
         kc.type = 'checkbox'; kc.className = 'sr-keeptotal-c'; kc.checked = !!lim.keep;
+        root._keepLim = () => !!lim.keep;   // логика длин смотрит флаг через этот крючок
         kc.title = 'Правите одну сцену - клип остаётся той же длины: разница перекладывается на сцены, идущие следом. '
           + 'Красная линия - начало сцены, и правка его не сдвигает: секунды перекладываются внутри куска между линиями. '
           + 'Двигаете линию - длины сцен соседних кусков меняются сразу, длина клипа остаётся той же. '
@@ -4089,6 +4126,14 @@ export function makeRefMode(cfg) {
         root._keepRow = klRow;   // ряд ставится под кнопками разметки: см. stRow.after(...)
         kc.addEventListener('change', () => {
           lim.keep = kc.checked;
+          root._fitSliders && root._fitSliders();
+          /* Флаг держит то, что набралось на карточках, а не длину трека: если они уже
+             разошлись, сказать это прямо - иначе «держится» звучит обещанием, которого нет. */
+          if (kc.checked && cfg.clipScenes) {
+            const sum = $$('.sc', root).reduce((q, cc) => q + (+$('input[type=range]', cc).value || 0), 0);
+            const tk = Math.round(root._scTrack || 0);
+            if (tk && Math.abs(sum - tk) > 1) toast('Держу общую длину сцен: сейчас ' + Math.round(sum) + ' с, а трек ' + tk + ' с. Чтобы сцены встали по линиям трека, разложите их кнопкой «Сцены по маркерам» или укоротите сцены.');
+          }
           try { localStorage.setItem('h3-scene-limits-' + cfg.mode, JSON.stringify(lim)); } catch (e) { }
           toast(kc.checked
             ? 'Длина клипа держится: секунды перекладываются на следующие сцены своего куска, начало сцены на маркере не двигается. Движение маркера тоже меняет длины сцен сразу.'
@@ -4331,149 +4376,17 @@ export function makeRefMode(cfg) {
         };
         vocAsk();
         queueMicrotask(singSync);
-        /* Волна рисуется здесь же, из файла: по ней видно, где трек густой и где пустой.
-           Кусок выделяется мышью - тогда Сценарист режет на сцены этот кусок, а не весь
-           трек; двойной щелчок снимает выделение. */
-        const cv = document.createElement('canvas');
-        cv.className = 'cl-wave'; cv.width = 720; cv.height = 56; cv.hidden = true;
-        const cvHint = document.createElement('div');
-        cvHint.className = 'hint cl-wave-hint';
-        root._clSel = null; root._clPeaks = null;
-        /* Метка (жёлтая) и маркеры (красные) живут на этой волне: в большом клипе прибора
-           AudioTrimmer нет, трек лежит в ряду Audio 1, а разметку человек хочет ставить
-           там, где видит трек. Время здесь - секунды трека, те же, что и у выделения,
-           поэтому сцены встанут ровно туда, где стоит линия. */
+        /* Волна одна - в ряду аудио: прибор разметки открывается кнопкой «Править» на чипе
+           трека. Своя вторая волна в карточке «Аудио» её дублировала: человек видел две
+           разметки сразу и правило «кусок не короче 3 с» получал не там, где режет. Здесь
+           остаются только данные, которые читают сцены: секунды трека, линии приборов
+           разметки и выделенный кусок. */
         root._clMark = null; root._clMarks = [];
         const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
-        /* План сцен между линиями: сколько секунд в каждом куске и на сколько сцен он
-           разойдётся (кусок длиннее 25 с делится равными частями). Один и тот же план
-           рисует подписи на волне и кормит счётчик под ней, поэтому оба меняются на
-           каждое движение маркера, а не только после кнопки. */
-        const gapPlan = () => {
-          const d = root._scTrack || 0;
-          const list = (root._clMarks || []).filter(t => t > .05 && t < d - .05).sort((a, b) => a - b);
-          const edges = [0, ...list, d], out = [];
-          for (let i = 0; i + 1 < edges.length; i++) {
-            const a = edges[i], b = edges[i + 1], sec = b - a;
-            if (sec < 1) continue;
-            const n = Math.max(1, Math.ceil(sec / SCENE_MAX_LONG));
-            out.push({ a, b, sec, n, each: sec / n });
-          }
-          return out;
-        };
-        const sec1 = v => (Math.round(v * 10) / 10).toFixed(1).replace('.', ',');
-        const planText = () => gapPlan().map(p => Math.round(p.sec) + ' с'
-          + (p.n > 1 ? ' → ' + p.n + ' сцен по ' + sec1(p.each) + ' с' : '')).join(' · ');
-        const drawWave = () => {
-          const g = cv.getContext('2d'); if (!g) return;
-          const W = cv.width, H = cv.height, pk = root._clPeaks;
-          g.clearRect(0, 0, W, H);
-          if (!pk) return;
-          const css = getComputedStyle(document.documentElement);
-          g.fillStyle = (css.getPropertyValue('--muted') || '#8a8a8a').trim() || '#8a8a8a';
-          const step = W / pk.length;
-          for (let i = 0; i < pk.length; i++) {
-            const h = Math.max(1, Math.round(pk[i] * (H - 6)));
-            g.fillRect(Math.round(i * step), Math.round((H - h) / 2), Math.max(1, Math.ceil(step)), h);
-          }
-          const sel = root._clSel;
-          if (sel) {
-            const x0 = Math.round(W * sel[0] / (root._scTrack || 1)), x1 = Math.round(W * sel[1] / (root._scTrack || 1));
-            g.fillStyle = 'rgba(120,170,255,.28)';
-            g.fillRect(Math.min(x0, x1), 0, Math.abs(x1 - x0), H);
-          }
-          /* Метка и маркеры рисуются поверх: метка - жёлтая (куда встанет следующий
-             маркер), маркеры - тонкие красные (начала будущих сцен). */
-          const px = t => Math.round(W * t / (root._scTrack || 1));
-          /* Длительность между линиями пишем прямо на волне: человек смотрит на трек и
-             видит «48 с → 2», а не считает в уме. Узкие куски не подписываем - текст
-             полезнее спрятать, чем наложить его друг на друга. */
-          const gaps = gapPlan();
-          if (gaps.length) {
-            g.font = '700 10px ui-monospace, monospace';
-            g.textAlign = 'center'; g.textBaseline = 'top';
-            g.fillStyle = '#e8e8e8';
-            gaps.forEach(p => {
-              const x0 = px(p.a), x1 = px(p.b);
-              if (x1 - x0 < 46) return;
-              g.fillText(Math.round(p.sec) + ' с' + (p.n > 1 ? ' → ' + p.n : ''), (x0 + x1) / 2, 2);
-            });
-          }
-          (root._clMarks || []).forEach(t => { g.fillStyle = '#ff5a6a'; g.fillRect(px(t) - 1, 0, 2, H); });
-          if (root._clMark != null) { g.fillStyle = '#ffd23f'; g.fillRect(px(root._clMark) - 1, 0, 2, H); }
-        };
-        const waveHint = () => {
-          const sel = root._clSel;
-          cvHint.textContent = sel
-            ? 'Выделен кусок ' + fmt(sel[0]) + '–' + fmt(sel[1]) + ' (двойной щелчок - снять); сцены считаются по нему'
-            : 'Волна трека: тяните мышью, чтобы выделить кусок; двойной щелчок снимает выделение. Клик без протяжки ставит жёлтую метку. Красную линию можно сдвинуть рукой - длительности между линиями пересчитываются сразу, двойной щелчок по линии убирает её. С флагом «Сохранить общее время клипа» под кнопками та же линия тотчас перекладывает секунды между сценами соседних кусков, не меняя длины ролика.';
-        };
-        /* Ряд разметки под волной: клик ставит метку, кнопка превращает её в маркер.
-           Счётчик показывает, сколько сцен выйдет, - человек видит результат ещё до
-           кнопки «Сцены по маркерам». */
-        const mRow = document.createElement('div');
-        mRow.className = 'row cl-markrow';
-        mRow.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px';
-        const bMark = document.createElement('button');
-        bMark.className = 'btn mini'; bMark.type = 'button';
-        bMark.textContent = '⚑ Маркер здесь';
-        bMark.title = 'Ставит красную линию ровно на жёлтую метку: с этой секунды начнётся следующая сцена. Кусок трека длиннее 25 секунд делится равными частями - начало всё равно остаётся на линии. Ближе 3 с к другой линии или к краю трека линию не пустим: короче сцена не соберётся, и программа скажет об этом.';
-        const bClr = document.createElement('button');
-        bClr.className = 'btn mini'; bClr.type = 'button';
-        bClr.textContent = 'Убрать все маркеры';
-        bClr.title = 'Снимает все красные линии; жёлтая метка остаётся на месте.';
-        const mInfo = document.createElement('span');
-        mInfo.className = 'hint'; mInfo.style.cssText = 'font-size:12px';
-        mRow.append(bMark, bClr, mInfo);
-        const paintMarks = () => {
-          const n = (root._clMarks || []).length;
-          const gaps = gapPlan();
-          bMark.disabled = root._clMark == null || !root._clPeaks;
-          bClr.disabled = !n;
-          mInfo.textContent = n
-            ? 'маркеров: ' + n + ' · сцен выйдет ' + gaps.reduce((q, p) => q + p.n, 0) + ': ' + planText()
-            : root._clMark != null
-              ? 'метка на ' + fmt(root._clMark) + ' · «⚑ Маркер здесь» поставит сюда красную линию'
-              : 'клик по волне (без протяжки) ставит жёлтую метку';
-          /* Жёлтая метка там, где линия встать не может, - тоже дело руки: сказать сразу,
-             а не тогда, когда человек уже нажал «⚑ Маркер здесь» и ничего не произошло. */
-          if (root._clMark != null && root._clPeaks) {
-            const bad = root._markClash(root._clMark,
-              (root._clMarks || []).filter(x => Math.abs(x - root._clMark) > 1), root._scTrack || 0);
-            if (bad) {
-              mInfo.textContent = 'здесь линию поставить нельзя: ' + bad
-                + ' (между линиями и от края трека нужно не меньше ' + root._markMin + ' с)';
-              bMark.disabled = true;
-            }
-          }
-          /* Если в редакторе звука лежит вырезанный кусок, его линии к этой волне не
-             относятся - сказать прямо, иначе человек ждёт сцен по ним и не понимает,
-             почему их «не видно». */
-          const other = edTrims(false);
-          if (root._clPeaks && other.length) {
-            mInfo.textContent += ' · в редакторе звука лежит кусок ' + Math.round(other[0].dur0)
-              + ' с с линиями (' + other.reduce((q, t) => q + (t.cuts || []).length, 0)
-              + '): его секунды не совпадают с треком, в сцены они не пойдут';
-          }
-          drawWave();
-        };
-        bMark.onclick = () => {
-          if (root._clMark == null) return;
-          const t = root._clMark, d = root._scTrack || 0;
-          /* Линия - начало сцены, а короче 3 с сцена не собирается: если место такое,
-             маркер не ставим и говорим почему, иначе человек потом ищет, куда делась
-             сцена, и ругает программу за «пропавший» кусок. */
-          const rest = (root._clMarks || []).filter(x => Math.abs(x - t) > 1);
-          const bad = root._markClash(t, rest, d);
-          if (bad) {
-            toast('Маркер не поставлен: ' + bad + '. Между линиями (и от края трека до линии) должно быть не меньше '
-              + root._markMin + ' с - короче сцена не соберётся. Поставьте линию подальше.');
-            return;
-          }
-          root._clMarks = [...rest, t].sort((a, b) => a - b);
-          paintMarks();
-        };
-        bClr.onclick = () => { root._clMarks = []; paintMarks(); };
+        const cvHint = document.createElement('div');
+        cvHint.className = 'hint cl-wave-hint';
+        cvHint.textContent = 'Волна и красные линии - в ряду аудио: нажмите «Править» на чипе трека (фон ролика). Клик по волне ставит жёлтую метку, «⚑ Маркер здесь» рисует на ней красную линию - с этой секунды начнётся сцена; ближе 3 с к другой линии или к краю трека программа не пустит, и скажет почему.';
+        root._clHint = cvHint;
         /* Маркер человек ставит там, где ему видно волну: общий редактор звука, ряд фона
            ролика и аудио каждой сцены - это РАЗНЫЕ приборы, и в каждом свои линии. Кнопка
            «Сцены по маркерам» обязана найти их везде, иначе выходит «маркеров нет» прямо
@@ -4497,8 +4410,8 @@ export function makeRefMode(cfg) {
           const ed = edMarks(); if (!ed.length) return 0;
           const have = (root._clMarks || []).slice(), d = root._scTrack || 0;
           const added = [];
-          /* Линия из редактора звука переезжает на волну только если кусок от неё не короче
-             3 с: иначе на треке появилась бы разметка, по которой сцена не строится. */
+          /* Линия из прибора переезжает на стороны сцен только если кусок от неё не короче
+             3 с: иначе появилась бы разметка, по которой сцена не строится. */
           ed.forEach(t => {
             if (have.some(x => Math.abs(x - t) <= 1) || added.some(x => Math.abs(x - t) <= 1)) return;
             if (root._markClash(t, have.concat(added), d)) return;
@@ -4507,141 +4420,46 @@ export function makeRefMode(cfg) {
           if (added.length) root._clMarks = [...have, ...added].sort((a, b) => a - b);
           return added.length;
         };
-        /* Линию передвинули в любом из приборов - она тотчас должна встать на волну, иначе
-           человек видит две разные разметки и не понимает, что из них уйдёт в сцены. */
+        /* Секунды трека, линии и выделение читаются из приборов разметки: их на странице
+           несколько, и человек рисует там, где ему видно волну. */
+        const syncMarks = () => {
+          const f = trackFile();
+          if (!f) { root._clMarks = []; root._clSel = null; root._scTrack = 0; return 0; }
+          if (f._h3dur) root._scTrack = f._h3dur;
+          const n = pullEdMarks();
+          const t = edTrims(true)[0];
+          if (t && t.dur0) root._clSel = (t.start > .02 || t.end < t.dur0 - .02)
+            ? [Math.round(t.start), Math.round(t.end)] : null;
+          return n;
+        };
+        root._syncMarks = syncMarks;
+        /* Линию передвинули в любом из приборов - длины сцен соседних кусков перекладываются
+           тотчас: начало сцены на линии остаётся на линии, а длина клипа не меняется - у
+           одного куска убавилось ровно столько, сколько прибавилось у следующего. */
         if (!root._clCutWatch) {
           root._clCutWatch = 1;
           onAnyCuts(() => {
-            try { if (root.isConnected && root._clPeaks && pullEdMarks()) paintMarks(); } catch (e) { }
+            try {
+              if (!root.isConnected) return;
+              /* Привязка «линия - граница сцены» снимается ДО того, как линии переедут:
+                 иначе сдвинутая линия потеряла бы свою сцену, и куски переложились бы не туда. */
+              const anchors = lim.keep ? root._markAnchors() : null;
+              const before = (root._clMarks || []).slice().sort((a, b) => a - b).join(',');
+              syncMarks();
+              const after = (root._clMarks || []).slice().sort((a, b) => a - b).join(',');
+              if (anchors && after && after !== before) {
+                const r = root._marksToScenes(anchors);
+                if (r && r.done) {
+                  recount();
+                  toast(r.left
+                    ? 'Куски между линиями переложились, но ' + r.left + ' с некуда деть: сцены куска упёрлись в свой предел (15 с, или 25 с с флагом «25 с»). Разбейте кусок ещё сценой или верните линию.'
+                    : 'Длины сцен переложены по новой линии, длина клипа та же: ' + Math.round(root._clipSec || 0) + ' с. Начало сцены на линии не сдвинулось.');
+                }
+              }
+              clipPaint();
+            } catch (e) { }
           });
         }
-        let dragging = null;
-        let pressX = null, prevSel = null;   // клик без протяжки - метка, протяжка - выделение куска
-        let dragMark = null;                 // красную линию можно сдвинуть рукой
-        const at = ev => {
-          const r = cv.getBoundingClientRect();
-          const x = Math.min(1, Math.max(0, (ev.clientX - r.left) / Math.max(1, r.width)));
-          return Math.round(x * (root._scTrack || 0));
-        };
-        /* Линия тонкая, поэтому берём ближайшую в пределах 6 пикселей: рука человека
-           всё равно попадает примерно, а тянуть надо именно ту линию, к которой потянулись. */
-        const markNear = ev => {
-          const r = cv.getBoundingClientRect(), d = root._scTrack || 1, x = ev.clientX - r.left;
-          let best = null, bd = 6;
-          (root._clMarks || []).forEach((t, i) => {
-            const dist = Math.abs(x - r.width * t / d);
-            if (dist < bd) { bd = dist; best = i; }
-          });
-          return best;
-        };
-        /* Маркер не может перепрыгнуть через соседа: границы куска тогда не перепутаются,
-           и подписи длительностей останутся на своих местах. */
-        const moveMark = (i, ev) => {
-          const list = (root._clMarks || []).slice(), d = root._scTrack || 1, mn = root._markMin;
-          /* Линию не пускаем ближе 3 с к соседу и к краю трека: короче куска сцена не
-             соберётся, а «непослушная» линия без объяснения выглядит как сломанная разметка. */
-          const lo = (i > 0 ? list[i - 1] : 0) + mn, hi = (i < list.length - 1 ? list[i + 1] : d) - mn;
-          if (hi <= lo) return;
-          const want = at(ev), v = Math.max(lo, Math.min(hi, want));
-          if (v !== want) root._markBlocked = 1;   // рука тянет дальше, чем позволяет кусок в 3 с
-          if (list[i] !== v) {
-            list[i] = v; root._clMarks = list;
-            /* Линия - это начало сцены, и вместе с ней едут длины соседних кусков:
-               человек видит результат на карточках и в «≈ N с в итоге» сразу, а не
-               после кнопки. Флаг «Сохранить общее время» для этого и нужен; без него
-               каждая сцена живёт своими секундами, и линия длины не меняет. */
-            if (lim.keep) {
-              const r = root._marksToScenes(root._markAnchor);
-              if (r && r.done) { recount(); root._markDone = r.done; root._markLeft = r.left; }
-            }
-          }
-          paintMarks();
-        };
-        cv.addEventListener('mousedown', ev => {
-          if (!root._clPeaks) return;
-          const mi = markNear(ev);
-          if (mi != null) {
-            dragMark = mi;
-            /* Привязка «линия - граница сцены» снимается в момент, когда линию берут:
-               иначе сдвинутая линия свою сцену потеряла бы, и куски переложились бы не туда. */
-            root._markAnchor = root._markAnchors();
-            root._markDone = 0; root._markLeft = 0; root._markBlocked = 0;
-            return;
-          }
-          pressX = ev.clientX; prevSel = root._clSel;
-          dragging = at(ev); root._clSel = [dragging, dragging]; drawWave();
-        });
-        cv.addEventListener('mousemove', ev => {
-          if (dragMark != null) { moveMark(dragMark, ev); return; }
-          cv.style.cursor = markNear(ev) != null ? 'ew-resize' : 'crosshair';
-          if (dragging === null) return;
-          root._clSel = [dragging, at(ev)]; drawWave(); waveHint();
-        });
-        cv.addEventListener('mouseup', ev => {
-          if (dragMark != null) {
-            dragMark = null; paintMarks();
-            /* Итог перекладки - один раз после того, как руку убрали: на каждом
-               движении мыши такие тосты закрыли бы страницу. */
-            if (root._markDone) {
-              toast(root._markLeft
-                ? 'Куски между линиями переложились, но ' + root._markLeft + ' с некуда деть: сцены куска упёрлись в свой предел (15 с, или 25 с с флагом «25 с»). Разбейте кусок ещё сценой или верните линию.'
-                : 'Длины сцен переложены по новой линии, длина клипа та же: ' + Math.round(root._clipSec || 0) + ' с. Начало сцены на линии не сдвинулось.');
-            }
-            if (root._markBlocked) {
-              toast('Линия не пошла дальше: ближе ' + root._markMin + ' с к соседней линии или к краю трека кусок в сцену не соберётся.');
-            }
-            root._markDone = 0; root._markLeft = 0; root._markBlocked = 0;
-            return;
-          }
-          if (dragging === null) return;
-          /* Клик (рука не сдвинулась) - это метка, а не пустое выделение: раньше клик
-             только снимал выделение, и место для маркера приходилось искать протяжкой. */
-          if (pressX != null && Math.abs(ev.clientX - pressX) <= 3) {
-            dragging = null; pressX = null; root._clSel = prevSel;
-            root._clMark = at(ev); paintMarks(); return;
-          }
-          pressX = null;
-          const b = at(ev);
-          root._clSel = Math.abs(b - dragging) < 2 ? null : [Math.min(dragging, b), Math.max(dragging, b)];
-          dragging = null; drawWave(); waveHint();
-        });
-        /* Мышь отпустили вне волны: без этого линия осталась бы приклеена к курсору. */
-        document.addEventListener('mouseup', () => {
-          if (dragMark != null) { dragMark = null; paintMarks(); root._markDone = 0; root._markLeft = 0; root._markBlocked = 0; }
-        });
-        cv.addEventListener('dblclick', ev => {
-          const mi = markNear(ev);
-          if (mi != null) { (root._clMarks || []).splice(mi, 1); paintMarks(); return; }
-          root._clSel = null; drawWave(); waveHint();
-        });
-        const loadWave = async () => {
-          const f = trackFile();
-          if (!f) { cv.hidden = true; root._clPeaks = null; root._clMark = null; root._clMarks = []; paintMarks(); return; }
-          if (f._h3pk) {
-            root._clPeaks = f._h3pk; root._scTrack = f._h3dur || root._scTrack;
-            cv.hidden = false; pullEdMarks(); drawWave(); waveHint(); paintMarks(); return;
-          }
-          cvHint.textContent = 'Читаем трек…';
-          try {
-            const AC = window.AudioContext || window.webkitAudioContext;
-            const ac = new AC();
-            const ab = await ac.decodeAudioData(await f.arrayBuffer());
-            if (ac.close) ac.close();
-            const ch = ab.getChannelData(0), N = 480, blk = Math.max(1, Math.floor(ch.length / N));
-            const pk = new Float32Array(N);
-            for (let i = 0; i < N; i++) {
-              let m = 0; const s = i * blk;
-              for (let k = 0; k < blk; k += 32) { const v = Math.abs(ch[s + k] || 0); if (v > m) m = v; }
-              pk[i] = Math.min(1, m * 1.6);
-            }
-            f._h3pk = pk; f._h3dur = Math.round(ab.duration);
-            root._clPeaks = pk; root._scTrack = f._h3dur;
-            cv.hidden = false; pullEdMarks(); drawWave(); waveHint(); paintMarks();
-          } catch (e) {
-            cv.hidden = true; root._clPeaks = null;
-            cvHint.textContent = 'Волну построить не вышло: формат аудио не читается. Сцены можно писать и без неё.';
-          }
-        };
         /* Номер карточек переставляем, когда страница собрана: кнопки ещё переезжают
            на свои места, и порядок карточек к этому моменту не окончательный. */
         queueMicrotask(() => renumberCards((root.closest && root.closest('.view')) || root));
@@ -4668,11 +4486,14 @@ export function makeRefMode(cfg) {
         };
         const clipPaint = () => {
           const f = trackFile();
-          if (f && !f._h3pk && !root._clLoading) { root._clLoading = 1; loadWave().then(() => { root._clLoading = 0; }); }
-          if (!f) {
-            root._clSel = null; root._clPeaks = null; cv.hidden = true; drawWave();
-            cvHint.textContent = 'Волна появится, когда положите трек в карточку «Аудио».';
+          /* Длину трека читаем один раз и держим в самом файле: по ней считаются сцены.
+             Волну здесь не строим - она одна, в ряду аудио. */
+          if (f && !f._h3dur && !root._clLoading) {
+            root._clLoading = 1;
+            trackDur().then(dd => { root._clLoading = 0; if (dd) root._scTrack = dd; syncMarks(); clipPaint(); });
           }
+          if (!f) { root._clSel = null; root._scTrack = 0; root._clPeaks = null; }
+          syncMarks();
           info.textContent = f
             ? 'Трек: ' + f.name + (root._scTrack ? ' · ' + Math.floor(root._scTrack / 60) + ':' + String(root._scTrack % 60).padStart(2, '0') : ' · длина читается…')
               + ' · сцена ' + Math.min(lim.min, lim.max) + '-' + Math.max(lim.min, lim.max) + ' с'
@@ -4850,17 +4671,17 @@ export function makeRefMode(cfg) {
             /* Маркеры человека важнее равных кусков: где он поставил красную линию, там сцена
                и должна начаться. Кусок длиннее 25 секунд (дальше модель в сцену не смотрит)
                делится внутри себя равными частями, но начало сцены остаётся на линии.
-               Линии ставятся на волне трека в карточке «Аудио»: время на ней то же, что у
-               трека, поэтому сцены встанут ровно туда, где человек видел свою линию. */
-            const pulled = pullEdMarks();
-            if (pulled) paintMarks();
-            const marks = (root._clMarks || []).filter(t => t > 1 && t < d - 1).sort((a, b) => a - b);
+               Линии ставятся на волне в ряду аудио (кнопка «Править» на чипе трека): время
+               на ней то же, что у трека, поэтому сцены встанут ровно туда, где человек
+               видел свою линию. */
+            const pulled = syncMarks();
+            const marks = (root._clMarks || []).filter(t => t >= 3 && t <= d - 3).sort((a, b) => a - b);
             if (!marks.length) {
-              toast('Маркеров нет: поставьте линию на волне трека (клик - жёлтая метка, «⚑ Маркер здесь» - красная линия) или на волне того же трека в ряду аудио (фон ролика или аудио сцены)');
+              toast('Маркеров нет: откройте волну трека в ряду аудио (кнопка «Править» на чипе фона), кликните по волне - жёлтая метка, «⚑ Маркер здесь» - красная линия. Ближе 3 с к другой линии или к краю трека линию поставить нельзя.');
               return null;
             }
             if (pulled) toast('Взял ' + pulled + ' маркер(ов) из ряда аудио: всего ' + marks.length + '.');
-            const bounds = boundsOf(marks, d, SCENE_MAX_LONG).filter(([a, b]) => b - a >= 1);
+            const bounds = boundsOf(marks, d, SCENE_MAX_LONG).filter(([a, b]) => b - a >= 3);
             const tiny = bounds.filter(([a, b]) => b - a < 3).length;
             cutSegs = bounds.map(([a, b]) => ({ sec: Math.max(3, Math.round(b - a)), a: st0 + a, b: st0 + b }));
             if (tiny) toast('Сцена короче 3 секунд не делается: ' + tiny + ' участок(а) удлинены до 3 с.');
@@ -4976,9 +4797,9 @@ export function makeRefMode(cfg) {
            больше нет. Галка держания голоса из «Аудио» убрана совсем,
            её ряд скрыт - мёртвого места не остаётся. */
         const stRow = $('.lm-start', root) && $('.lm-start', root).closest('div');
-        /* Флаг держания общей длины ставится сразу под рядом кнопок разметки: он про те
-           же линии и про те же сцены, а не про границы длительности в ряду «Сцены». */
-        const waveBlock = [info, cv, cvHint, mRow, root._keepRow].filter(Boolean);
+        /* Флаг держания общей длины и пояснение про линии ставятся под строкой «Начать с»:
+           они про те же линии и про те же сцены, а не про границы длительности в ряду «Сцены». */
+        const waveBlock = [info, cvHint, root._keepRow].filter(Boolean);
         if (stRow) { stRow.after(...waveBlock); }
         else {
           const mc = $('.lm-snd', root) && $('.lm-snd', root).closest('.card');
@@ -5236,10 +5057,10 @@ export function makeRefMode(cfg) {
         extra.append(lp);
         /* «Начать с» - про фон: ряд уезжает из карточки «Звук» в блок Audio 1,
            сразу под строку файла фона, к своим флагам. В Большого музыкального клипа за рядом
-           стоят инфо о треке и волна - едут вместе с ним. */
+           стоят инфо о треке и пояснение про линии - едут вместе с ним. */
         const stIn = $('.lm-start', root), stRow = stIn && stIn.closest('div');
         if (stRow) {
-          const wave = $$('.cl-info, .cl-wave, .cl-wave-hint, .cl-markrow, .sr-keeptotal-row', root);
+          const wave = $$('.cl-info, .cl-wave-hint, .sr-keeptotal-row', root);
           $('.mus-filmrow', root).after(stRow);
           if (wave.length) stRow.after(...wave);
         }

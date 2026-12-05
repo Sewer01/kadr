@@ -647,6 +647,7 @@ export class AudioTrimmer {
        что лежит в приборе. Хозяин читает их через markAt()/cutList() и сам решает, что с ними
        делать (клип режет сцены, ряд строки - нет). onCuts зовётся на любую правку разметки. */
     this.mark = null; this.cuts = []; this.onCuts = o.onCuts || null;
+    this.cutMin = o.cutMin === 0 ? 0 : (+o.cutMin || 3);   // наименьший кусок между линиями, с
     this.el = document.createElement('div'); this.el.className = 'atrim';
     this.el.innerHTML =
       '<div class="at-top"><button class="btn mini at-play" type="button" title="Прослушать выделенное">&#9654;</button>' +
@@ -715,6 +716,19 @@ export class AudioTrimmer {
     this._wire(); this._hint();
   }
   len() { return Math.max(0, this.end - this.start); }
+  /* Меньше 3 с сцена не собирается, поэтому и кусок между линиями (как и от края файла
+     до линии) короче 3 с быть не может: такую линию не ставим и не пускаем в это место
+     при перетаскивании. Пустая строка - можно, строка - почему нельзя. Хозяину, которому
+     линии нужны не для сцен, правило можно выключить: cutMin: 0. */
+  cutClash(t) {
+    const d = this.dur0 || 0, mn = this.cutMin;
+    if (!mn || !(d > 0)) return '';
+    const near = (this.cuts || []).map(x => Math.abs(x - t)).sort((a, b) => a - b)[0];
+    if (t < mn) return 'от начала трека меньше ' + mn + ' с';
+    if (d - t < mn) return 'до конца трека меньше ' + mn + ' с';
+    if (near != null && near < mn) return 'до соседней линии меньше ' + mn + ' с';
+    return '';
+  }
   /* Что хозяин прибора может спросить про разметку, не заглядывая внутрь: метку, маркеры и
        границы будущих сцен. sceneBounds(25) отдаёт куски так, как их просит клип: начало
        ровно по маркерам, а всё, что вышло длиннее предела, делится внутри себя равными
@@ -786,7 +800,8 @@ export class AudioTrimmer {
       : 'Выделите, что оставить в клипе, и нажмите «Оставить выделенное» - остальное аудио уберётся.')
       /* Одно предложение про метку вместо трёх подсказок на ряд: рука узнаёт её по цвету, а
          не по тексту, и текст нужен один раз - когда метку ставят впервые. */
-      + (this.dur0 ? ' Клик по волне (без протяжки) ставит жёлтую метку: от неё слушает ▶, на неё встаёт «Маркер здесь», красную линию можно тянуть, клик по ней - убрать.' : '');
+      + (this.dur0 ? ' Клик по волне (без протяжки) ставит жёлтую метку: от неё слушает ▶, на неё встаёт «Маркер здесь», красную линию можно тянуть, клик по ней - убрать.'
+         + (this.cutMin ? ' Ближе ' + this.cutMin + ' с к другой линии или к краю трека линию не пустим: короче куска сцена не соберётся.' : '') : '');
   }
   async setFile(f, silent, piece) {
     if (!f) return;
@@ -1251,6 +1266,7 @@ export class AudioTrimmer {
       if (!c || !this.dur0 || this._grab) return;
       e.stopPropagation(); e.preventDefault();
       this._grab = 'c'; this._grabCut = +c.dataset.i; this._cutPress = { x: e.clientX, moved: false };
+      this._cutBlocked = 0;
       try { c.setPointerCapture(e.pointerId); } catch (err) { }
     });
     cutbox.addEventListener('pointermove', e => {
@@ -1258,8 +1274,17 @@ export class AudioTrimmer {
       if (Math.abs(e.clientX - this._cutPress.x) > 4) this._cutPress.moved = true;
       if (!this._cutPress.moved) return;
       const r = this._hitRect();
-      const v = this.tAt(Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width))));
-      this.cuts[this._grabCut] = Math.max(.05, Math.min(this.dur0 - .05, v));
+      const want = this.tAt(Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width))));
+      /* Линию не пускаем ближе 3 с к соседней и к краю файла: короче куска сцена не
+         соберётся, а «непослушная» линия без объяснения выглядит как сломанная разметка. */
+      const mn = this.cutMin || 0;
+      let v = Math.max(.05, Math.min(this.dur0 - .05, want));
+      if (mn) {
+        const lo = (this._grabCut > 0 ? this.cuts[this._grabCut - 1] : 0) + mn;
+        const hi = (this._grabCut < this.cuts.length - 1 ? this.cuts[this._grabCut + 1] : this.dur0) - mn;
+        if (hi > lo) { const w = v; v = Math.max(lo, Math.min(hi, v)); if (v !== w) this._cutBlocked = 1; }
+      }
+      this.cuts[this._grabCut] = v;
       this._paint(); this._markInfo();
     });
     const endCutGrab = () => {
@@ -1269,6 +1294,10 @@ export class AudioTrimmer {
       if (press && !press.moved && i != null && this.cuts[i] != null) {
         const gone = this.cuts.splice(i, 1)[0];
         this.say('Маркер на ' + gone.toFixed(1).replace('.', ',') + ' с убран · осталось ' + this.cuts.length);
+      }
+      if (this._cutBlocked) {
+        this._cutBlocked = 0;
+        this.say('Линия не пошла дальше: ближе ' + this.cutMin + ' с к соседней линии или к краю трека кусок в сцену не соберётся.');
       }
       this._cutsChanged();
     };
@@ -1322,6 +1351,12 @@ export class AudioTrimmer {
       if (this.mark == null) { this.say('Сначала поставьте метку: клик по волне'); return; }
       if (this.mark <= .05 || this.mark >= this.dur0 - .05) { this.say('Маркер у самого края ни на что не влияет - поставьте метку внутри'); return; }
       if (this.cuts.some(x => Math.abs(x - this.mark) < .05)) { this.say('Здесь маркер уже есть'); return; }
+      const bad = this.cutClash(this.mark);
+      if (bad) {
+        this.say('Маркер не поставлен: ' + bad + '. Между линиями (и от края трека до линии) нужно не меньше '
+          + this.cutMin + ' с - короче сцена не соберётся. Поставьте метку подальше.');
+        return;
+      }
       this.cuts.push(this.mark); this.cuts.sort((a, b) => a - b);
       this._cutsChanged();
       this.say('Маркер на ' + this.mark.toFixed(1).replace('.', ',') + ' с');
