@@ -690,9 +690,10 @@
 /* два числа подряд - в один ряд: «Граней в итоговой модели» и «Сглаживание рёбер» */
 .mk-pair{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
 /* выбор «что сохраняем» - полоса режима вверху страницы, как «Видео из картинки /
-   Видеостудия / Экшн-видео»: кнопки по ширине текста, а не на пол-экрана */
-.mk-out{margin:0 0 10px;grid-template-columns:max-content max-content}
-.mk-out button{padding:9px 16px;white-space:nowrap}
+   Видеостудия / Экшн-видео»: кнопки по ширине текста и той же высоты, полоса занимет
+   ровно столько, сколько кнопки, а не всю ширину страницы */
+.mk-out{margin:0 0 10px;width:max-content;max-width:100%;grid-template-columns:max-content max-content}
+.mk-out button{padding:5px 13px;font-size:13px;line-height:18px;white-space:nowrap}
 /* режим виден и когда карточка «Режим» свёрнута: подпись справа в её строке */
 .mk-need + .grid .card-h b, .card-h .hint b{font-weight:700;color:var(--text)}
 .mk-out[hidden]{display:none}      /* .seg задаёт display:grid, one должен уметь и прятаться */
