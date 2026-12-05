@@ -500,8 +500,7 @@ const fieldHtml = f => {
     const o = [{v: '1', label: 'Случайный - каждый раз новое видео'},
                {v: '0', label: 'Фиксированный - тот же вариант снова'}];
     return {pair: false, html: `<div class="mk-cell" data-row="${f.k}">
-        ${lab(v ? 'Случайный' : 'Фиксированный')}${pickHtml(f, o, v ? '1' : '0')}
-        <div class="hint" data-seedhint></div></div>`};
+        ${lab(v ? 'Случайный' : 'Фиксированный')}${pickHtml(f, o, v ? '1' : '0')}</div>`};
   }
   if (f.t === 'bool') return pair2([{v: '1', label: 'Да'}, {v: '0', label: 'Нет'}], v ? '1' : '0', v ? 'Да' : 'Нет');
   if (f.t === 'sel' || f.t === 'preset') {
@@ -535,12 +534,14 @@ const fieldHtml = f => {
         min="${lo}" max="${hi}" step="${f.step || 1}" value="${n}"></div>`, n, hint, true);
   }
   /* номер варианта - тем же блоком, что и во всех режимах: поле плюс «Новый» и «Копировать» */
-  if (f.k === 'seed') return block(`<div class="path on"><input type="number" id="mk-${f.k}" data-k="${f.k}" data-t="int"
-      inputmode="numeric" value="${v === null || v === undefined ? '' : v}"
-      min="${lo === null || lo === undefined ? '' : lo}" max="${hi === null || hi === undefined ? '' : hi}"
-      step="${f.step || 1}">
-      <button type="button" class="btn" data-seed-new title="Случайный номер варианта">🎲 Новый</button>
-      <button type="button" class="btn" data-seed-copy title="Скопировать номер варианта">Копировать</button></div>`, '', hint, true);
+  if (f.k === 'seed') return {pair: false, html: `<div class="mk-cell mk-seed" data-row="${f.k}">
+      <div class="path on"><input type="number" id="mk-${f.k}" data-k="${f.k}" data-t="int"
+        inputmode="numeric" value="${v === null || v === undefined ? '' : v}"
+        min="${lo === null || lo === undefined ? '' : lo}" max="${hi === null || hi === undefined ? '' : hi}"
+        step="${f.step || 1}">
+        <button type="button" class="btn" data-seed-new title="Случайный номер варианта">🎲 Новый</button>
+        <button type="button" class="btn" data-seed-copy title="Скопировать номер варианта">Копировать</button></div>
+      <div class="hint" data-seedhint></div></div>`};
   return block(`<div class="path on"><input type="number" id="mk-${f.k}" data-k="${f.k}" data-t="int"
       inputmode="numeric" value="${v === null || v === undefined ? '' : v}"
       min="${lo === null || lo === undefined ? '' : lo}" max="${hi === null || hi === undefined ? '' : hi}"
@@ -604,12 +605,12 @@ const fillFields = (kind, box, fs) => {
        а не глушим: серое поле посреди списка выглядит как сломанное */
     const rand = box.querySelector('[data-k="rand"]'), seed = box.querySelector('[data-row="seed"]');
     const on = rand && (rand.querySelector('.on') || {}).dataset?.v === '1';
-    if (rand && seed) seed.hidden = !!on;
+    if (rand && seed) { const row = seed.querySelector('.path'); if (row) row.hidden = !!on; }
     /* пояснение под кнопками одно и то же во всех разделах и меняется вместе с выбором */
     const h = box.querySelector('[data-seedhint]');
     if (h) h.textContent = on
-      ? 'Одинаковый seed + одинаковые настройки = тот же результат. Удобно менять что-то одно и сравнивать. Понравившийся seed сохраняется в Библиотеке.'
-      : 'Каждый раз получается новый вариант. Понравившийся seed сохраняется в Библиотеке — потом его можно зафиксировать.';
+      ? 'Каждый раз получается новый вариант. Понравившийся seed сохраняется в Библиотеке — потом его можно зафиксировать.'
+      : 'Одинаковый seed + одинаковые настройки = тот же результат. Удобно менять что-то одно и сравнивать. Понравившийся seed можно взять из Библиотеки или сразу после расчёта.';
   }
   /* Разметка та же - значит кнопки те же: только прячем номер варианта и выходим. Переклейка
     посреди нажатия выбивает кнопку из-под курсора, и нажатие теряется. */

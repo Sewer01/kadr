@@ -684,6 +684,10 @@
 .mk-cell:not(.mk-in)>.chips,.mk-cell:not(.mk-in)>.seg,.mk-cell:not(.mk-in)>.path,
 .mk-cell:not(.mk-in)>textarea{margin-top:7px}
 .mk-cell .path{max-width:430px}
+/* номер варианта: поле тянется, кнопки у правого края - как в остальных разделах */
+.mk-seed .path{max-width:none}
+.mk-seed .path input{flex:1 1 auto}
+.mk-seed .hint{margin-top:2px}
 .mk-c input[type=number]{width:150px}
 .mk-c input[type=range]{flex:1 1 150px;max-width:280px}
 .mk-cell textarea{min-height:66px;width:100%}
