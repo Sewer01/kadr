@@ -40,6 +40,18 @@ ICON_MODES = {
         "cons": "точное движение не повторить: удар или прыжок модель делает «похожее», а не как в образце",
         "fields": "icon",
     },
+    "video": {
+        "title": "Из видео",
+        "what": "Герой берётся прямо из вашего ролика: программа вырезает его из кадров и делает живой значок.",
+        "pros": "ничего не придумывается: герой и движение ровно как в ролике; считает быстрее генерации, "
+                "модели движения не нужны",
+        "cons": "нужен ролик, где герой виден целиком на ровном фоне: на пёстром фоне край вырежется рвано; "
+                "картинка героя не нужна - берётся то, что в ролике",
+        "fields": "icon-video",
+        "classes": ("LoadVideo", "MatAnyone2", "LoopCleanup"),
+        "core": ("LoadVideo",),
+        "no_models": True,
+    },
     "motion": {
         "title": "Повтор движений из видео",
         "what": "Герой с картинки, движение - из вашего ролика: темп, направление и позы повторяются.",
@@ -70,6 +82,15 @@ TG_HIDE = ("dur", "sizeorig", "size", "speed", "side")   # стикер сам �
 # файлов (mp4, PNG, WEBP, стикер) у обоих режимов общие.
 TG_KEEP = ("242",)                                       # TelegramStickerWebM: <папка>/telegram/sticker
 TG_SECONDS = 3.0                                         # дольше Telegram всё равно не берёт
+
+# «Из видео» - не ещё один пресет, а другой источник кадров: зелёная ветка графа
+# (214 LoadVideo -> 189 GetVideoComponents -> 218 RMBG + 219 MatAnyone2 -> 241 LoopCleanup)
+# со своими выходными узлами. Генерация при этом не нужна вовсе, и её мы вырезаем: ядро
+# считает всё, что прислали, и человек ждал бы вдвое дольше ради того же результата.
+VID_OUT = {"icons": ("191", "192", "245"), "tg": ("245",)}
+VID_TAIL = (("191", "/frame"), ("192", "/animation"), ("245", "/telegram/sticker"))
+VID_BASE = "vk-folder"        # узел папки, которого в авторском графе нет (там имена литеральные)
+VID_DEFAULT_FOLDER = "video_alpha"
 
 # Два режима 3D - те же два, что у автора графов: «Чисто» (Trellis 2) и «Точно» (TripoSplat).
 # Мы взяли только Trellis, поэтому в разделе был один режим вместо двух. Они не заменяют друг
@@ -257,6 +278,31 @@ FIELDS["icon-motion"] = (
 )
 
 
+# Настройки режима «из видео». Вырезание, петля и файлы - узлы зелёной ветки, с синей
+# (генерацией) они не пересекаются, поэтому список свой: общие поля из «по картинке» писали бы
+# в узлы, которых в этом режиме в графе уже нет. Поле «Растянуть WEBP» названо "size": в режиме
+# стикера WEBP не пишется, и TG_HIDE убирает его сам.
+FIELDS["icon-video"] = (
+    {"k": "vedge", "t": "int", "label": "Край персонажа шире", "w": (("235", "expand"),),
+     "min": -10, "max": 40, "step": 2,
+     "hint": "по краю осталась полоса фона - прибавьте; край героя обкусан - убавьте"},
+    {"k": "despill", "t": "bool", "label": "Убирать цвет фона с краёв", "w": (("241", "despill"),),
+     "hint": "снимает цветную кайму от фона; на пёстром фоне может слегка съесть край героя"},
+    {"k": "loop", "t": "bool", "label": "Зациклить движение", "w": (("241", "find_loop"),),
+     "hint": "значок ищет место, где движение повторяется, и обрывает цикл там"},
+    {"k": "size", "t": "bool", "label": "Растянуть WEBP до 2048 px", "w": (("213", "value"),),
+     "hint": "нужно для большой картинки; значку и стикеру не нужно - файл станет тяжелее"},
+    {"k": "side", "t": "sel", "label": "Сторона стикера", "w": (("245", "side"),),
+     "opts": ((256, "256 - лёгкий файл"), (512, "512 - предел Telegram")),
+     "hint": "Telegram всё равно сожмёт значок до 256 КБ"},
+    {"k": "folder", "t": "folder", "under": True, "d": VID_DEFAULT_FOLDER,
+     "label": "Папка для значков", "w": ((VID_BASE, "value"),),
+     "hint": "папка внутри вывода ComfyUI; в неё лягут кадры, webp и стикер"},
+)
+for _d in FIELDS["icon-video"]:
+    _d["g"] = "out" if _d["k"] in ("side", "folder") else "gen"
+
+
 # Настройки человек видит двумя группами: чем модель считает (генерация) и каким получается
 # файл (вывод). Группу держим здесь, а не в каждом описании поля: новое поле без записи попадёт
 # в генерацию, а не потеряется, и весь список деления виден в одном месте.
@@ -382,6 +428,8 @@ def _mk_set_fields(key, graph, got, fixes):
             # папку человек берёт кнопкой из окна Windows, руками её не пишет: пустое значение
             # означает «обычная папка», поэтому оно тоже записывается, а не игнорируется
             val = _mk_folder(raw, d.get("under"))
+            if val == "" and "d" in d:
+                val = str(d["d"])       # пустое поле = обычная папка этого режима, а не корень вывода
             if val is None:
                 fixes.append(d["label"] + ": папку не принял, писал в обычную")
                 continue
@@ -429,7 +477,9 @@ def _mk_fields_ui(key, graph, root_out="", tg=False):
             cur = None
         # поля, у которого нет узла (оно рождается при сборке графа), показывается своим
         # значением по умолчанию: страница обязана показывать ровно то, что уйдёт в ядро
-        if nid is None and "d" in d:
+        if cur is None and "d" in d:
+            # поля, у которого нет узла (узел рождается при сборке графа), показывается своим
+            # значением по умолчанию: страница обязана показывать ровно то, что уйдёт в ядро
             cur = d["d"]
         if d["t"] == "rand":
             cur = None
@@ -1146,7 +1196,13 @@ class MakerMixin:
             outk = "icons"
         bodies = await self._maker_bodies(req)
         fname, data = bodies.get("file") or ("", b"")
-        if not data:
+        vname, vdat = bodies.get("ref") or ("", b"")
+        from_video = key == "icon" and mode == "video"
+        if from_video:
+            # картинка героя этому режиму не нужна вовсе: герой берётся из кадров ролика
+            if not vdat:
+                return web.json_response({"error": "Выберите ролик, из которого берём героя"}, status=400)
+        elif not data:
             return web.json_response({"error": "пустой файл"}, status=400)
         if len(data) > MAX_PIC:
             return web.json_response({"error": "картинка больше %d МБ" % (MAX_PIC // 1024 // 1024)}, status=413)
@@ -1169,6 +1225,12 @@ class MakerMixin:
             got = {}
         fixes = []
         sub = ""
+        if from_video:
+            # зелёная ветка: пока не вырезана генерация, поля режима писались бы в узлы,
+            # которые в пуск не идут вовсе
+            graph, err, sub = await self._mk_video_graph(graph, outk, vname, vdat)
+            if err is not None:
+                return err
         if key == "icon" and mode == "motion":
             # поля этого режима пишут уже в склеенный граф: узел номера варианта рождается при
             # добавлении графа «Референсов», до этого писать в него некуда
@@ -1178,14 +1240,16 @@ class MakerMixin:
                 return err
         if isinstance(got, dict):
             _mk_set_fields(mv["fields"], graph, got, fixes)
-        fixes += self._mk_fit_graph(kind, graph)
+        # подгонка под файлы на диске касается генерации; в режиме «из видео» её в графе нет
+        if not from_video:
+            fixes += self._mk_fit_graph(kind, graph)
         if fixes:
             _applog("раздел «" + kind["title"] + "»: граф подогнан под файлы на диске - " + "; ".join(fixes))
         img = _one(graph, "LoadImage")
-        if not img:
+        if not img and not from_video:
             return web.json_response({"error": "В графе нет ноды картинки"}, status=500)
-        if not (key == "icon" and mode == "motion"):
-            # в режиме «из видео» картинка и ролик ушли в ядро при сборке графа
+        if not (key == "icon" and mode in ("motion", "video")):
+            # в режимах с роликом картинка и ролик ушли в ядро при сборке графа
             fd = FormData()
             fd.add_field("image", data, filename="kadr-3d.png", content_type="image/png")
             fd.add_field("type", "input")
@@ -1212,7 +1276,7 @@ class MakerMixin:
             # и работа выглядела как успех без всякого результата
             graph[save]["inputs"]["autosave"] = True
             graph[save]["inputs"]["filename_prefix"] = "kadr-" + re.sub(r"[^\w\-]+", "-", str(req.query.get("name") or "model"))[:32]
-        if key == "icon" and outk == "tg":
+        if key == "icon" and outk == "tg" and not from_video:
             # стикер Telegram: из графа вырезаем PNG-кадры, WEBP и mp4. Ядро считает ВСЁ, что
             # ему прислали, а не только путь к результату, - иначе «один стикер» стоил бы
             # человеку ровно столько же, сколько вся анимация. Длительность держим 3 секунды:
@@ -1223,7 +1287,8 @@ class MakerMixin:
             fixes.append("стикер Telegram: считаем только WebM (512 px, до 256 КБ, до 3 секунд)")
         what = ("3D-модель из картинки (Trellis 2)" if key == "td"
                 else "Стикер Telegram" if outk == "tg"
-                else "Живой значок: движение из видео" if mode == "motion" else "Живой значок из картинки")
+                else "Живой значок: движение из видео" if mode == "motion"
+                else "Живой значок из ролика" if mode == "video" else "Живой значок из картинки")
         meta = {"mode": "td" if key == "td" else "video", "seed": 0,
                 "prompt": (what + ("" if not fixes else " · " + "; ".join(fixes)))[:220], "len": 0,
                 "q": "", "res": "", "sub": sub}
@@ -1271,6 +1336,43 @@ class MakerMixin:
         if status != 200 or not isinstance(res, dict):
             return ""
         return res.get("name") or ""
+
+    async def _mk_video_graph(self, graph, outk, vname, vdat):
+        """Значок из ролика: (граф, ошибка, подпись режима).
+
+        Здесь не генерируется ничего: из графа остаётся зелёная ветка - вырезание персонажа из
+        загруженного ролика (LoadVideo -> GetVideoComponents -> RMBG + MatAnyone2 -> LoopCleanup)
+        и её же выходные узлы. Генерацию мы вырезаем целиком: ядро считает всё, что прислали, и
+        человек ждал бы модель впустую.
+
+        Имена файлов в авторском графе литеральные («video_alpha/frame»), поэтому для них
+        заводим ту же цепочку «папка + хвост», что у синей ветки: поле «папка» пишет одно
+        значение, а кадры, WEBP и стикер расходятся по своим подпапкам.
+        """
+        ext = re.sub(r"[^\w]", "", Path(vname or "").suffix.lower())
+        if ext not in VIDEO_EXT:
+            return None, web.json_response({"error": "Нужен ролик: mp4, mov, webm или mkv"}, status=400)
+        if len(vdat) > MAX_VIDEO:
+            return None, web.json_response({"error": "ролик больше %d МБ" % (MAX_VIDEO // 1024 // 1024)}, status=413)
+        src = _one(graph, "LoadVideo")
+        if not src:
+            return None, web.json_response({"error": "В графе значков нет ноды чтения видео"}, status=500)
+        name = await self._mk_upload(vdat, vname or "geroy.mp4", "video/mp4")
+        if not name:
+            return None, web.json_response({"error": "Не удалось передать ролик в ComfyUI"}, status=400)
+        g = _mk_keep(graph, VID_OUT.get(outk) or VID_OUT["icons"])
+        g[src]["inputs"]["file"] = name
+        g[VID_BASE] = {"class_type": "PrimitiveString", "inputs": {"value": VID_DEFAULT_FOLDER}}
+        for i, (nid, tail) in enumerate(VID_TAIL):
+            if nid not in g:
+                continue
+            g["vk-tail%d" % i] = {"class_type": "StringConcatenate",
+                                  "inputs": {"string_a": [VID_BASE, 0], "string_b": tail, "delimiter": ""}}
+            g[nid]["inputs"]["filename_prefix"] = ["vk-tail%d" % i, 0]
+        w, h, dur = self._mk_probe(vdat, vname)
+        _applog("раздел «2D анимация»: значок из ролика - ролик %.2f с, %d×%d, узлов в пуске %d (генерации нет)"
+                % (dur or 0, w, h, len(g)))
+        return g, None, "значок из ролика · %.0f с · %d×%d · без генерации" % (dur or 0, w, h)
 
     async def _mk_motion_graph(self, graph, got, pic_name, pic, vid_name, vid):
         """Сборка графа для «повтор движений из видео»: (граф, ошибка, подпись режима).

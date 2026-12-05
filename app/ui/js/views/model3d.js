@@ -18,9 +18,9 @@ const PAGE = {
   td: { view: 'view-td', kind: 'td', title: '3D-модель из картинки',
         how: 'Картинка -> Trellis 2 -> сетка. Считает ComfyUI, модель остаётся файлом, который можно открыть в Blender или другом просмотрщике 3D.' },
   icon: { view: 'view-icon', kind: 'icon', title: 'Анимированные значки',
-          how: 'Короткий цикл на несколько кадров (значок Telegram, живая картинка). Два режима: '
-             + 'движение по описанию словами или повтор движений из вашего ролика. Готовые значки '
-             + 'кладутся в Библиотеку, там же, где видео.' }
+          how: 'Короткий цикл на несколько кадров (значок Telegram, живая картинка). Героя можно '
+             + 'придумать по картинке, вырезать прямо из своего ролика или повторить движение из '
+             + 'ролика. Готовые значки кладутся в Библиотеку, там же, где видео.' }
 };
 
 const state = {};   // kind -> {последний ответ /api/maker/state}
@@ -272,6 +272,8 @@ function wire(kind) {
   const drop = $('#' + p.view + '-drop'), pick = $('#' + p.view + '-pick'), clear = $('#' + p.view + '-clear'),
         thumb = $('#' + p.view + '-thumb'), txt = $('#' + p.view + '-drop-txt'), name = $('#' + p.view + '-name');
   const isMotion = () => kind === 'icon' && MODE[kind] === 'motion';
+  /* «из видео» - картинка не нужна: герой берётся из кадров ролика */
+  const isVideo = () => kind === 'icon' && MODE[kind] === 'video';
   /* формат файла - ряд кнопок, как все остальные выборы; значение держим на контейнере */
   const fmtVal = () => (fmt && fmt.dataset.v) || 'glb';
   if (fmt) fmt.onclick = e => {
@@ -284,7 +286,8 @@ function wire(kind) {
     if (!go) return;
     /* в режиме «повтор движений» одного героя мало: без ролика считать нечего, и кнопка,
        которая пошла бы считать движение из воздуха, обещала бы результат впустую */
-    go.disabled = !(state[kind] && state[kind].can_make) || !TDF[kind] || (isMotion() && !VDF[kind]);
+    go.disabled = !(state[kind] && state[kind].can_make) || (!isVideo() && !TDF[kind])
+      || ((isMotion() || isVideo()) && !VDF[kind]);
   };
   const show = f => {
     if (!f) return;
@@ -346,25 +349,27 @@ function wire(kind) {
   if (!go) return;
   go.onclick = async () => {
     const f = TDF[kind] || (file && file.files && file.files[0]);
-    if (!f) { toast('Выберите картинку'); return; }
+    if (!f && !isVideo()) { toast('Выберите картинку'); return; }
     const vf = VDF[kind];
+    if (isVideo() && !vf) { toast('Выберите ролик, из которого берём героя'); return; }
     if (isMotion() && !vf) { toast('Выберите ролик с движениями'); return; }
     go.disabled = true;
     const body = new FormData();
-    body.append('file', f, f.name || 'kadr-3d.png');
-    if (isMotion()) body.append('ref', vf, vf.name || 'dvizhenie.mp4');
+    if (f) body.append('file', f, f.name || 'kadr-3d.png');
+    if (isMotion() || isVideo()) body.append('ref', vf, vf.name || 'dvizhenie.mp4');
     try {
       const r = await fetch(`/api/maker/make?kind=${kind}&mode=${encodeURIComponent(MODE[kind] || (kind === 'td' ? 'clean' : 'image'))}`
         + (kind === 'icon' ? `&out=${encodeURIComponent(OUTK[kind])}` : '')
         + `&format=${encodeURIComponent(fmtVal())}`
-        + `&name=${encodeURIComponent((f.name || 'model').replace(/\.[^.]+$/, ''))}`
+        + `&name=${encodeURIComponent(((f && f.name) || (vf && vf.name) || 'model').replace(/\.[^.]+$/, ''))}`
         + `&s=${encodeURIComponent(JSON.stringify(collect(kind)))}`,
         { method: 'POST', body });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.error) { out.textContent = j.error || ('сервер ответил ' + r.status); go.disabled = false; return; }
       qAdd(j.prompt_id, 'td', kind === 'td' ? '3D-модель из картинки'
         : (OUTK[kind] === 'tg' ? 'Стикер Telegram'
-          : (isMotion() ? 'Живой значок: движение из видео' : 'Живой значок из картинки')));
+          : (isMotion() ? 'Живой значок: движение из видео'
+            : (isVideo() ? 'Живой значок из ролика' : 'Живой значок из картинки'))));
       out.textContent = 'Считается: ' + (j.eta ? 'обычно около ' + Math.max(1, Math.round(j.eta / 60)) + ' мин' : 'первый раз дольше всего')
         + '. Файл появится здесь, когда ComfyUI закончит.';
       RUN.id = j.prompt_id || null; RUN.eta = Number(j.eta) || 0;
@@ -572,7 +577,7 @@ async function pickFolder(btn) {
 const fieldsBox = (kind, group) => $('#' + PAGE[kind].view + '-fields' + (group === 'out' ? '-out' : ''));
 
 /* Колонка настроек: каждая настройка - одна строка, два числа подряд встают в один ряд.
-   Карточек две: «Параметры генерации» (чем считает модель) и «Параметры вывода» (каким
+   Карточек две: «Настройки расчёта» (чем считает модель или как вырезается герой) и «Параметры вывода» (каким
    получается файл) - человек просил разделить их логически. */
 const fillFields = (kind, box, fs) => {
   if (!box) return;
@@ -808,8 +813,8 @@ const card = kind => {
           ${tdDropBox(p.view)}
           ${icon ? motionBox(p.view) : ''}</div>
         ${icon ? `<div class="card" id="${p.view}-scenaro"></div>` : ''}
-        <div class="card"><div class="card-h"><h3><span class="n">${icon ? 4 : 3}</span>Параметры генерации</h3>
-          <span class="hint">чем считает модель; значения взяты из графа</span></div>
+        <div class="card"><div class="card-h"><h3><span class="n">${icon ? 4 : 3}</span>Настройки расчёта</h3>
+          <span class="hint">значения взяты из графа: чем считает модель или как вырезается герой</span></div>
           <div id="${p.view}-fields"><div class="hint">Настройки появятся, когда программа прочитает граф.</div></div></div>
         <div class="card"><div class="card-h"><h3><span class="n">${icon ? 5 : 4}</span>Параметры вывода</h3>
           <span class="hint">каким получается файл</span></div>
