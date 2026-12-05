@@ -4141,7 +4141,7 @@ export function makeRefMode(cfg) {
         const bCuts = document.createElement('button');
         bCuts.className = 'btn mini'; bCuts.type = 'button';
         bCuts.textContent = 'Сцены по маркерам';
-        bCuts.title = 'Сцены режутся по красным линиям, которые вы поставили на волне в карточке «Аудио»: начало сцены ровно на линии. Кусок длиннее 25 секунд делится внутри себя равными частями - дальше модель в сцену не смотрит. Слова каждого участка распознаются и ложатся в поле текста песни на карточке сцены.';
+        bCuts.title = 'Сцены режутся по красным линиям: и тем, что вы поставили на волне в карточке «Аудио», и тем, что стоят в редакторе звука под ней (там же «Начало здесь» и «Конец здесь») - начало сцены ровно на линии. Кусок длиннее 25 секунд делится внутри себя равными частями - дальше модель в сцену не смотрит. Слова каждого участка распознаются и ложатся в поле текста песни на карточке сцены.';
         /* Карточных флагов пения в клипе больше нет: их ключи («h3-clip-singwords-…» и
            «h3-clip-read-…») не читаются и не пишутся, ряд с ними не собирается; в старых
            проектах эти ключи просто лежат в памяти и больше ни на что не влияют. Слова
@@ -4301,6 +4301,14 @@ export function makeRefMode(cfg) {
             : root._clMark != null
               ? 'метка на ' + fmt(root._clMark) + ' · «⚑ Маркер здесь» поставит сюда красную линию'
               : 'клик по волне (без протяжки) ставит жёлтую метку';
+          /* Если в редакторе звука лежит вырезанный кусок, его линии к этой волне не
+             относятся - сказать прямо, иначе человек ждёт сцен по ним и не понимает,
+             почему их «не видно». */
+          const edDur = lTrim.dur0 || 0, edN = (lTrim.cuts || []).length;
+          if (root._clPeaks && edN && Math.abs(edDur - (root._scTrack || 0)) > 1) {
+            mInfo.textContent += ' · в редакторе звука кусок ' + Math.round(edDur) + ' с с линиями (' + edN
+              + '): его секунды не совпадают с треком, в сцены они не пойдут';
+          }
           drawWave();
         };
         bMark.onclick = () => {
@@ -4310,6 +4318,29 @@ export function makeRefMode(cfg) {
           paintMarks();
         };
         bClr.onclick = () => { root._clMarks = []; paintMarks(); };
+        /* Маркер человек ставит не только на этой волне: под карточкой «Аудио» есть ещё и
+           редактор звука, где те же «Начало здесь» и «Конец здесь», и линии он рисует там.
+           Кнопка «Сцены по маркерам» обязана видеть и те линии, и эти - иначе выходит
+           «маркеров нет» прямо под нарисованной линией. Из редактора берём линии только
+           когда в нём лежит тот же целый трек: у вырезанного куска секунды другие, их
+           нельзя подставлять к волне, и человек получил бы сцены не там, где их видел. */
+        const edMarks = () => {
+          const d = root._scTrack || 0;
+          if (!d || !lTrim.dur0 || Math.abs(lTrim.dur0 - d) > 1) return [];
+          try { return lTrim.cutList().filter(t => t > 1 && t < d - 1); } catch (e) { return []; }
+        };
+        const pullEdMarks = () => {
+          const ed = edMarks(); if (!ed.length) return 0;
+          const have = (root._clMarks || []).slice();
+          const added = ed.filter(t => !have.some(x => Math.abs(x - t) <= 1));
+          if (added.length) root._clMarks = [...have, ...added].sort((a, b) => a - b);
+          return added.length;
+        };
+        /* Линию передвинули в редакторе звука - она тотчас должна встать на волну, иначе
+           человек видит две разные разметки и не понимает, что уйдёт в сцены. */
+        lTrim.onCuts = () => {
+          try { if (root._clPeaks && pullEdMarks()) paintMarks(); } catch (e) { }
+        };
         let dragging = null;
         let pressX = null, prevSel = null;   // клик без протяжки - метка, протяжка - выделение куска
         let dragMark = null;                 // красную линию можно сдвинуть рукой
@@ -4378,7 +4409,7 @@ export function makeRefMode(cfg) {
           if (!f) { cv.hidden = true; root._clPeaks = null; root._clMark = null; root._clMarks = []; paintMarks(); return; }
           if (f._h3pk) {
             root._clPeaks = f._h3pk; root._scTrack = f._h3dur || root._scTrack;
-            cv.hidden = false; drawWave(); waveHint(); paintMarks(); return;
+            cv.hidden = false; pullEdMarks(); drawWave(); waveHint(); paintMarks(); return;
           }
           cvHint.textContent = 'Читаем трек…';
           try {
@@ -4395,7 +4426,7 @@ export function makeRefMode(cfg) {
             }
             f._h3pk = pk; f._h3dur = Math.round(ab.duration);
             root._clPeaks = pk; root._scTrack = f._h3dur;
-            cv.hidden = false; drawWave(); waveHint(); paintMarks();
+            cv.hidden = false; pullEdMarks(); drawWave(); waveHint(); paintMarks();
           } catch (e) {
             cv.hidden = true; root._clPeaks = null;
             cvHint.textContent = 'Волну построить не вышло: формат аудио не читается. Сцены можно писать и без неё.';
@@ -4611,11 +4642,14 @@ export function makeRefMode(cfg) {
                делится внутри себя равными частями, но начало сцены остаётся на линии.
                Линии ставятся на волне трека в карточке «Аудио»: время на ней то же, что у
                трека, поэтому сцены встанут ровно туда, где человек видел свою линию. */
+            const pulled = pullEdMarks();
+            if (pulled) paintMarks();
             const marks = (root._clMarks || []).filter(t => t > 1 && t < d - 1).sort((a, b) => a - b);
             if (!marks.length) {
-              toast('Маркеров нет: кликните по волне трека - встанет жёлтая метка, «⚑ Маркер здесь» превратит её в красную линию');
+              toast('Маркеров нет: поставьте линию на волне трека (клик - жёлтая метка, «⚑ Маркер здесь» - красная линия) или в редакторе звука под карточкой «Аудио»');
               return null;
             }
+            if (pulled) toast('Взял ' + pulled + ' маркер(ов) из редактора звука: всего ' + marks.length + '.');
             const bounds = boundsOf(marks, d, SCENE_MAX_LONG).filter(([a, b]) => b - a >= 1);
             const tiny = bounds.filter(([a, b]) => b - a < 3).length;
             cutSegs = bounds.map(([a, b]) => ({ sec: Math.max(3, Math.round(b - a)), a: st0 + a, b: st0 + b }));
