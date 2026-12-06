@@ -66,6 +66,9 @@ class CoreMixin:
         # роли, файл которых ядро правда видит. Нужны отдельно от missing: в missing лежат только
         # нужные режимам роли, поэтому файл «по желанию» всегда выходил «загруженным»
         self.model_found = set()
+        # роль -> файл другой версии той же модели, который найден вместо выбранного:
+        # генерация на нём пойдёт, но строка в «Моделях» обязана сказать, что нужного файла нет.
+        self.model_alt = {}
         self.skills = ag.Skills(ROOT / "skills", DATA_DIR / "skills", self.config)
         self.llm = ag.LlamaServer(self.llm_root(), DATA_DIR / "llama.log")
         self.agent_installer = None
@@ -308,11 +311,18 @@ class CoreMixin:
             if picked and picked.replace("/", "\\").split("\\")[-1] in others:  # the file of ANOTHER model of the app: never feed it to this role
                 picked = None
             hit = picked if picked in visible[entry["category"]] else seen(entry["file"])
+            alt = None
             if not hit and role not in (self.config.get("choice_override") or {}):  # another variant the user already has (v1.3 instead of v2); never for a version picked by hand
-                hit = next(filter(None, (seen(v["file"]) for v in catalog.VARIANTS[role].values())), None)
+                alt = next(filter(None, (seen(v["file"]) for v in catalog.VARIANTS[role].values())), None)
+                hit = alt
             names[role] = hit or entry["name"]
             if hit:
                 found.add(role)
+            if alt:
+                # расчёт пойдёт на том, что есть, но строка в «Моделях» обязана сказать,
+                # что выбранной версии на диске нет: иначе галочка враньё, а человек
+                # думает, что считал в bf16, и получил старый int8
+                self.model_alt[role] = alt
         # modes added after a set-up was made: with your own ComfyUI they switch on by themselves when the files are there
         self.auto_modes = {m for m in ("krea", "kreareal", "qwen", "flux", "h3img", "upscale", "long") if self.config.get("engine") == "external"
                            and all(r in found for r in catalog.MODE_ROLES[m])}
