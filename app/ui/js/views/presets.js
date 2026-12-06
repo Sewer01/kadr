@@ -26,9 +26,9 @@ export const PRESETS = [
     text: 'Красивые изображения по описанию: Krea 2, MiniMax H3 Image до 16 МП, FLUX klein, Qwen 2.1; серии по списку промптов.' },
   { id: 'qwen:edit', kind: 'image', icon: 'qwen', poster: 'qwen', title: 'Править изображение', need: 'изображение + что изменить',
     text: 'Меняете на своём изображении одежду, фон, свет или детали словами. Лицо и характер персонажа остаются прежними.' },
-  { id: 'qwen:sheet', kind: 'image', icon: 'qwen', poster: 'qwen', title: 'Лист персонажа', need: 'изображение героя',
+  { id: 'qwen:sheet', kind: 'image', icon: 'qwen', poster: 'sheet', title: 'Лист персонажа', need: 'изображение героя',
     text: 'Из одной картинки - лист из 4 или 6 видов героя с разных сторон. Лист потом можно брать как референс в других разделах.' },
-  { id: 'qwen:story', kind: 'image', icon: 'qwen', poster: 'qwen', title: 'Раскадровка', need: 'изображения героя и места',
+  { id: 'qwen:story', kind: 'image', icon: 'qwen', poster: 'story', title: 'Раскадровка', need: 'изображения героя и места',
     text: 'История в кадрах: от 2 до 9 кадров по вашим референсам - одним листом или отдельными картинками, которые программа склеит сама.' },
 ];
 export const PR = { tab: '', have: {}, q: '', f: 'all', view: 'grid' };
