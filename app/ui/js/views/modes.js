@@ -2230,10 +2230,72 @@ export function makeRefMode(cfg) {
       if (near != null && near < MARK_MIN) return 'до соседней линии меньше ' + MARK_MIN + ' с';
       return '';
     };
+    /* Длина куска между линиями - единственная правда о времени клипа: левый край - линия
+       (или начало выделенного куска), правый - линия (или его конец). Брать её из суммы
+       карточек нельзя: тогда ограничение кормит само себя и шкалы схлопываются. */
+    const t10 = v => Math.round(v * 10) / 10;
+    const pieceEdges = secs => {
+      const markAt = {};
+      anchorPairs(secs).forEach(o => { const m = (root._clMarks || [])[o.j]; if (m != null) markAt[o.k] = m; });
+      const sel = (root._clSel && root._clSel[1] > root._clSel[0]) ? root._clSel : null;
+      const a0 = sel ? sel[0] : 0;
+      const b0 = sel ? sel[1] : (+root._scTrack || 0);
+      const sumTo = i => { let s = 0; for (let k = 0; k <= i && k < secs.length; k++) s += secs[k]; return s; };
+      return pieceRanges(secs).map(g => {
+        const left = markAt[g.from - 1] != null ? markAt[g.from - 1] : (g.from === 0 ? a0 : sumTo(g.from - 1));
+        let right = markAt[g.to] != null ? markAt[g.to] : (g.to === secs.length - 1 ? b0 : sumTo(g.to));
+        if (!(right > left)) right = b0 > left ? b0 : sumTo(g.to);
+        const k = g.to - g.from + 1;
+        return { from: g.from, to: g.to, left, right, len: t10(Math.max(3 * k, right - left)) };
+      });
+    };
+    const pieceAt = (edges, i) => edges.find(e => i >= e.from && i <= e.to) || null;
+    /* «+» в клипе не приносит своих секунд: кусок делится поровну между своими сценами.
+       Если на сцену выходит меньше 3 с - добавление блокируется, короче сцена не строится. */
+    root._piecePlan = idx => {
+      const cards = $$('.sc', root), secs = scSecs();
+      if (!cards.length) return null;
+      const e = pieceAt(pieceEdges(secs), Math.max(0, Math.min(cards.length - 1, idx | 0)));
+      if (!e || !(e.len > 0)) return null;
+      const k = (e.to - e.from + 1) + 1;
+      if (e.len / k < MARK_MIN) return { len: e.len, block: 'Кусок ' + secText(e.len) + ' на ' + k + ' сцены не делится: на каждую выходит меньше ' + MARK_MIN + ' с, а короче сцена не собирается. Поставьте линию - она разобьёт кусок.' };
+      return {
+        len: e.len, each: t10(Math.floor((e.len / k) * 10) / 10),
+        split: () => {
+          const cs = $$('.sc', root);
+          let rest = e.len;
+          for (let i = e.from; i <= e.to + 1 && i < cs.length; i++) {
+            const r = $('input[type=range]', cs[i]); if (!r) continue;
+            const cap = window.sceneCap(cs[i]) || SCENE_MAX;
+            const last = i === e.to + 1 || i === cs.length - 1;
+            const v = last ? rest : Math.max(MARK_MIN, Math.min(cap, t10(e.len / k)));
+            r.value = String(Math.max(MARK_MIN, Math.min(cap, t10(v))));
+            rest = t10(rest - (+r.value || 0));
+          }
+        },
+      };
+    };
+    /* Убрали сцену - кусок не изменился: его секунды делятся между оставшимися поровну,
+       иначе из куска 26 с после удаления сцены осталось бы 16, а волна бы молчала. */
+    root._resplitPiece = idx => {
+      if (!(cfg.clipScenes && root._keepLim && root._keepLim())) return;
+      const cs = $$('.sc', root); if (!cs.length) return;
+      const e = pieceAt(pieceEdges(scSecs()), Math.max(0, Math.min(cs.length - 1, idx | 0)));
+      if (!e || !(e.len > 0)) return;
+      const k = e.to - e.from + 1;
+      if (e.len / k < MARK_MIN) return;
+      let rest = e.len;
+      for (let i = e.from; i <= e.to; i++) {
+        const r = $('input[type=range]', cs[i]); if (!r) continue;
+        const cap = window.sceneCap(cs[i]) || SCENE_MAX;
+        const v = i === e.to ? rest : Math.max(MARK_MIN, Math.min(cap, t10(e.len / k)));
+        r.value = String(Math.max(MARK_MIN, Math.min(cap, t10(v))));
+        rest = t10(rest - (+r.value || 0));
+      }
+    };
     /* С флагом «Сохранить общее время клипа» ползунок сцены не ездит мимо общей длины:
        потолок ему - сколько могут отдать остальные сцены того же куска, пол - сколько они
-       могут принять. Без флага ползунок свободен, как был. Кусок, у которого оба конца на
-       линиях, держит длину между линиями, а не то, что набралось на карточках. */
+       могут принять. Без флага ползунок свободен, как был. */
     root._fitSliders = () => {
       const cards = $$('.sc', root);
       if (!cards.length) return;
@@ -2243,23 +2305,9 @@ export function makeRefMode(cfg) {
         cards.forEach(c => { const r = $('input[type=range]', c); if (r) { r.min = '3'; r.max = String(window.sceneCap(c) || SCENE_MAX); } });
         return;
       }
-      const markAt = {};
-      anchorPairs(secs).forEach(o => { const m = (root._clMarks || [])[o.j]; if (m != null) markAt[o.k] = m; });
-      /* Кусок дорожки, из которого собирается клип: выделенное место, а не весь файл. */
-      const sel = (root._clSel && root._clSel[1] > root._clSel[0]) ? root._clSel : null;
-      const pieceA = sel ? sel[0] : 0;
-      const pieceB = sel ? sel[1] : (+root._scTrack || 0);
-      const sumTo = i => { let s = 0; for (let k = 0; k <= i && k < secs.length; k++) s += secs[k]; return s; };
-      const t10 = v => Math.round(v * 10) / 10;   // дальше десятых долей секунды страница не считает
-      pieceRanges(secs).forEach(g => {
-        /* Длина куска берётся с ВОЛНЫ: левый край - линия (или начало выделенного куска),
-           правый - линия (или конец куска). Брать её из суммы карточек нельзя: тогда
-           ограничение кормит само себя - ползунки уезжают вниз все вместе, len тает вместе
-           с ними, и в конце концы шкалы схлопываются на 3 с (так и было в прогоне). */
-        const left = markAt[g.from - 1] != null ? markAt[g.from - 1] : (g.from === 0 ? pieceA : sumTo(g.from - 1));
-        const right = markAt[g.to] != null ? markAt[g.to] : (g.to === secs.length - 1 ? pieceB : sumTo(g.to));
+      pieceEdges(secs).forEach(g => {
+        const len = g.len;
         const k = g.to - g.from + 1;
-        const len = t10(Math.max(3 * k, (right > left ? right : (pieceB > pieceA ? pieceB : sumTo(g.to))) - left));
         let capSum = 0;
         for (let j = g.from; j <= g.to; j++) capSum += window.sceneCap(cards[j]) || SCENE_MAX;
         for (let i = g.from; i <= g.to; i++) {
@@ -3821,7 +3869,7 @@ export function makeRefMode(cfg) {
         confirmBox('Убрать сцену ' + (idx + 1) + ' с ленты?',
           'Текст сцены уйдёт вместе с ней. Её фотографии и песни на полках останутся и дождутся новой сцены, а «Шаг назад» вернёт сцену целиком.',
           'Убрать сцену', async () => {
-            root._pushUndo?.(); c.remove(); recount(); renderTL(); showClip(); refreshStates();
+            root._pushUndo?.(); c.remove(); root._resplitPiece?.(idx); recount(); renderTL(); showClip(); refreshStates();
             if (root._save && !root._restoring) root._save();
             toast('Сцена ' + (idx + 1) + ' убрана с ленты · «Шаг назад» вернёт её');
           });
@@ -5506,10 +5554,17 @@ export function makeRefMode(cfg) {
     }));
     $('#lmAdd', root).onclick = () => {
       if ($$('.sc', root).length >= SCENES_MAX) { toast('Не больше ' + SCENES_MAX + ' сцен: это больше часа расчёта - делайте ролик частями'); return; }
-      addScene('', 10);
+      /* Клип: новая сцена не приносит своих 10 с. Время берётся у участка с волны -
+         кусок делится поровну между своими сценами; если выходит меньше 3 с, добавление
+         блокируется (иначе появилась бы сцена, которую модель не соберёт). */
+      const last = $$('.sc', root).length - 1;
+      const plan = (cfg.clipScenes && root._keepLim && root._keepLim() && root._piecePlan) ? root._piecePlan(last) : null;
+      if (plan && plan.block) { toast(plan.block); return; }
+      addScene('', plan && plan.len > 0 ? plan.each : 10);
+      if (plan && plan.split) plan.split();
       // the scene you asked for is the scene you want to write: it opens right away
       root._sel = $$('.sc', root).length - 1; root._target = root._sel;
-      renderTL(); showClip(); refreshStates();
+      recount(); renderTL(); showClip(); refreshStates();
     };
     queueMicrotask(() => { addScene('', 10); });   // a blank start holds ONE scene; «+» in the ribbon makes the next  // after the rest of the set-up is done
     // the «Очистить» button of the section: in this mode the scenes are the text
