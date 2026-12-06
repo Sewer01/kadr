@@ -2116,27 +2116,36 @@ export function makeRefMode(cfg) {
       rgs.forEach((r, k) => { r.value = String(v[k]); });
       return Math.abs(diff);
     };
-    /* Ответ Сценариста лёг поверх разметки человека: сцены относятся к кускам между линиями
-       по своему началу (секунды ответа пересчитываются на длину трека), и внутри куска
-       длины подгоняются так, чтобы их сумма равнялась длине куска. Число сцен и тексты не
-       трогаем: начало куска задаёт линия, а не числа агента. Про дыры говорится прямо. */
+    /* Ответ Сценариста лёг поверх разметки человека: сцены ответа относятся к кускам между
+       линиями ПО ПОРЯДКУ, а не по секундам агента - он никогда не укладывает свою сумму
+       в длину трека, и из-за этого кусок мог остаться без своей сцены (карточка с таймингом
+       и пустым текстом). Если сцен в ответе не меньше, чем кусков, каждому куску достаётся
+       хотя бы одна; лишние внутри куска сливаются в текст, недостающие - пустая сцена, и
+       про то говорится прямо. Секунды карточек задаёт кусок, а не числа агента. */
     const fitListToPieces = (list, marks, d) => {
       const mk = (marks || []).map(t => Math.round(t * 10) / 10).filter(t => t > 0 && t < d).sort((a, b) => a - b);
       if (!(d > 0) || !mk.length || !list.length) return null;
       const edges = [0].concat(mk, [d]);
-      const secs = list.map(x => Math.max(3, Math.round(+x.sec) || 3));
-      const tot = secs.reduce((a, b) => a + b, 0) || 1;
-      /* Какой сцене ответа какой кусок достался - по её началу в секундах ответа,
-         пересчитанных на длину трека. */
-      const own = [];
-      let acc = 0;
-      for (let i = 0; i < list.length; i++) {
-        const start = acc / tot * d;
-        let p = 0;
-        while (p < edges.length - 2 && start >= edges[p + 1] - 0.001) p++;
-        (own[p] = own[p] || []).push(i);
-        acc += secs[i];
+      const P = edges.length - 1, K = list.length;
+      const lens = []; for (let p = 0; p < P; p++) lens.push(Math.max(.1, edges[p + 1] - edges[p]));
+      const sumL = lens.reduce((a, b) => a + b, 0) || P;
+      const minEach = K >= P ? 1 : 0;
+      const give = lens.map(l => Math.max(minEach, Math.round(K * l / sumL)));
+      let diff = K - give.reduce((a, b) => a + b, 0);
+      for (let g = 0; g < 400 && diff; g++) {   // остаток - куску, у которого больше всего прав на него
+        const ord = lens.map((l, p) => p).sort((a, b) => diff > 0 ? (give[b] / lens[b]) - (give[a] / lens[a]) : give[a] - give[b]);
+        let moved = false;
+        for (const p of ord) {
+          if (diff > 0) { give[p]++; diff--; moved = true; }
+          else if (diff < 0 && give[p] > minEach) { give[p]--; diff++; moved = true; }
+          if (!diff) break;
+        }
+        if (!moved) break;
       }
+      const own = [];
+      let cur = 0;
+      for (let p = 0; p < P; p++) { own[p] = []; for (let j = 0; j < give[p] && cur < K; j++, cur++) own[p].push(cur); }
+      while (cur < K) (own[P - 1] = own[P - 1] || []).push(cur++);   // хвост ответа - в последний кусок
       /* Сцен в куске столько, сколько требует правило куска (минимум сцен с пределом
          25 с), а не столько, сколько их напридумывал Сценарист: иначе в шестисекундный
          кусок вставали две сцены по 3 с, и разметка сыпалась. Лишние тексты
@@ -2447,25 +2456,41 @@ export function makeRefMode(cfg) {
          уезжали, написанное съезжало на чужие карточки. Здесь берутся только тексты
          пустых сцен; секунды, порядок, линии и уже написанные тексты не трогаются. */
       if (root._fillOnly) {
-        const n = root._fillOnly, keepTxt = root._fillKeep || [];
+        const keepTxt = root._fillKeep || [];
         root._fillOnly = 0; root._fillKeep = null;
         const cards = $$('.sc', root);
-        let wrote = 0, held = 0;
-        list.forEach((x, i) => {
-          const c = cards[i]; if (!c) return;
+        /* Пустые карточки на момент просьбы - именно они и есть адрес ответа. Сценарист
+           отвечает по-разному: иногда списком на все сцены, иногда только тем, что дописал.
+           По одному индексу на все карточки такой ответ не разложить: в прогоне ответ был
+           из одной сцены, она ушла бы в первую карточку, а пятая осталась пустой. */
+        const empt = [];
+        cards.forEach((c, i) => { if (!String(((c._win && c._win.ta) || {}).value || keepTxt[i] || '').trim()) empt.push(i); });
+        const byNo = list.map(x => +((x && (x.no || x.scene)) || 0) - 1);
+        let targets, how;
+        if (list.length === empt.length) { targets = empt; how = 'по числу пустых'; }
+        else if (list.length === cards.length) { targets = cards.map((_, i) => i); how = 'по порядку сцен'; }
+        else if (byNo.length && byNo.every(v => v >= 0 && v < cards.length) && new Set(byNo).size === byNo.length) { targets = byNo; how = 'по номерам сцен в ответе'; }
+        else { targets = empt.slice(0, list.length); how = 'по первым пустым'; }
+        const word = n2 => (n2 % 10 === 1 && n2 % 100 !== 11) ? 'сцену' : ([2, 3, 4].includes(n2 % 10) && ![12, 13, 14].includes(n2 % 100)) ? 'сцены' : 'сцен';
+        let wrote = 0, held = 0, missed = 0;
+        list.forEach((x, j) => {
+          const i = targets[j], c = cards[i];
+          if (c == null) { missed++; return; }
           const ta = c._win && c._win.ta, old = String(keepTxt[i] || '');
           if (old.trim()) {
             if (ta && ta.value !== old) { ta.value = old; ta.dispatchEvent(new Event('input', { bubbles: true })); held++; }
             return;
           }
           const t = String((x && (x.prompt || x.text)) || '');
-          if (!t.trim() || !ta || ta.value.trim()) return;
+          if (!t.trim() || !ta) { missed++; return; }
+          if (ta.value.trim()) return;
           ta.value = t; ta.dispatchEvent(new Event('input', { bubbles: true })); wrote++;
         });
         queueMicrotask(() => { try { root.renumber?.(); if (root._save) root._save(); } catch (e) { } });
-        toast('Сценарист дописал ' + wrote + ' пустых сцен'
+        toast('Сценарист дописал ' + wrote + ' ' + word(wrote) + ' (' + how + ')'
           + (held ? ', ' + held + ' написанных не тронуты' : '')
-          + (list.length !== cards.length ? ', а в ответе ' + list.length + ' сцен на ' + cards.length + ' карточек: лишние выброшены, лента не перестроена' : ''));
+          + (missed ? ', а ' + missed + ' ' + word(missed) + ' остались без текста: в ответе их нет - допишите руками или нажмите кнопку снова' : '')
+          + (wrote ? '. «Сделать все сцены» пойдёт по описанным' : ''));
         return cards.length;
       }
       /* Границы сцен человек задаёт в карточке «Сценарий». Сюда приходит ответ
