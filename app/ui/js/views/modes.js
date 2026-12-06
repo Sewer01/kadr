@@ -2097,41 +2097,47 @@ export function makeRefMode(cfg) {
        длины подгоняются так, чтобы их сумма равнялась длине куска. Число сцен и тексты не
        трогаем: начало куска задаёт линия, а не числа агента. Про дыры говорится прямо. */
     const fitListToPieces = (list, marks, d) => {
-      const mk = (marks || []).map(t => Math.round(t)).filter(t => t > 0 && t < d).sort((a, b) => a - b);
-      if (!(d > 0) || !mk.length) return null;
+      const mk = (marks || []).map(t => Math.round(t * 10) / 10).filter(t => t > 0 && t < d).sort((a, b) => a - b);
+      if (!(d > 0) || !mk.length || !list.length) return null;
       const edges = [0].concat(mk, [d]);
       const secs = list.map(x => Math.max(3, Math.round(+x.sec) || 3));
       const tot = secs.reduce((a, b) => a + b, 0) || 1;
-      const groups = [];
+      /* Какой сцене ответа какой кусок достался - по её началу в секундах ответа,
+         пересчитанных на длину трека. */
+      const own = [];
       let acc = 0;
       for (let i = 0; i < list.length; i++) {
         const start = acc / tot * d;
         let p = 0;
         while (p < edges.length - 2 && start >= edges[p + 1] - 0.001) p++;
-        (groups[p] = groups[p] || []).push(i);
+        (own[p] = own[p] || []).push(i);
         acc += secs[i];
       }
-      const out = list.map(x => Object.assign({}, x)), notes = [];
+      /* Сцен в куске столько, сколько требует правило куска (минимум сцен с пределом
+         25 с), а не столько, сколько их напридумывал Сценарист: иначе в шестисекундный
+         кусок вставали две сцены по 3 с, и разметка сыпалась. Лишние тексты
+         сливаются в один, нехватка остаётся пустой сценой - про то говорится прямо. */
+      const out = [], notes = [];
       for (let p = 0; p < edges.length - 1; p++) {
-        const idxs = groups[p] || [], len = Math.max(3, edges[p + 1] - edges[p]);
-        if (!idxs.length) { notes.push('между ' + secText(edges[p]) + ' и ' + secText(edges[p + 1]) + ' с ни одной сцены не осталось'); continue; }
-        const cur = idxs.map(i => secs[i]), sum = cur.reduce((a, b) => a + b, 0) || idxs.length;
-        const v = idxs.map((i, k) => Math.max(3, Math.min(SCENE_MAX_LONG, Math.round(cur[k] * len / sum))));
-        let diff = len - v.reduce((a, b) => a + b, 0);
-        for (let g = 0; g < 400 && diff; g++) {
-          const ord = v.map((x, k) => k).sort((a, b) => diff > 0 ? v[a] - v[b] : v[b] - v[a]);
-          let moved = false;
-          for (const k of ord) {
-            if (diff > 0 && v[k] < SCENE_MAX_LONG) { v[k]++; diff--; moved = true; }
-            else if (diff < 0 && v[k] > 3) { v[k]--; diff++; moved = true; }
-            if (!diff) break;
-          }
-          if (!moved) break;
+        const len = Math.max(3, Math.round((edges[p + 1] - edges[p]) * 10) / 10);
+        const k = pieceScenes(len).k;
+        const idxs = own[p] || [];
+        if (!idxs.length) notes.push('между ' + secText(edges[p]) + ' и ' + secText(edges[p + 1]) + ' с ни одной сцены ответа не осталось - сцена пуста');
+        else if (idxs.length > k) notes.push('кусок ' + secText(len) + ': сцен ответа ' + idxs.length + ', а по правилу хватает ' + k + ' - тексты слиты');
+        else if (idxs.length < k) notes.push('куску ' + secText(len) + ' нужно ' + k + ' сцен, в ответе ' + idxs.length + ' - недостающие пустые');
+        const per = Math.round((len / k) * 10) / 10;
+        for (let j = 0; j < k; j++) {
+          const mine = idxs.filter((q, i) => i % k === j);
+          const item = Object.assign({}, list[mine.length ? mine[0] : 0] || {});
+          item.sec = j === k - 1 ? Math.round((len - per * (k - 1)) * 10) / 10 : per;
+          item.prompt = mine.length > 1
+            ? mine.map(q => (list[q] || {}).prompt || '').filter(Boolean).join('\n\n')
+            : (mine.length ? ((list[mine[0]] || {}).prompt || '') : '');
+          item._piece = p;
+          out.push(item);
         }
-        idxs.forEach((i, k) => { out[i].sec = v[k]; });
-        if (diff) notes.push('кусок ' + secText(len) + ' в свои сцены не влезает: лишних ' + Math.abs(diff) + ' с');
       }
-      return { list: out, notes, pieces: edges.length - 1, lens: edges.slice(1).map((x, i) => Math.round(x - edges[i])) };
+      return { list: out, notes, pieces: edges.length - 1, lens: out.map(x => x.sec), pieceLens: edges.slice(1).map((x, i) => Math.round((x - edges[i]) * 10) / 10) };
     };
     /* «Сохранить общее время клипа»: правка одной сцены не меняет длины клипа - разница
        перетекает в сцены своего куска. Сначала идут сцены после этой, потом - до неё
@@ -2474,10 +2480,10 @@ export function makeRefMode(cfg) {
            линиями, чтобы начало сцены стояло на линии, а не там, где агенту показалось. */
         const mkNow = (root._clMarks || []).slice();
         if (mkNow.length && root._scTrack) {
-          const laid = fitListToPieces(list, mkNow, Math.round(root._scTrack));
+          const laid = fitListToPieces(list, mkNow, root._scTrack);
           if (laid && laid.list) {
             list = laid.list;
-            warn('Сцены разложены по линиям трека: куски ' + laid.lens.map(x => secText(x)).join(' + ')
+            warn('Сцены разложены по кускам трека: ' + (laid.pieceLens || []).map(x => secText(x)).join(' + ') + '; сцен ' + laid.list.length
               + (laid.notes.length ? '. ' + laid.notes.join('. ') : '.'));
           }
         }
