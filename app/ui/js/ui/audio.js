@@ -1103,14 +1103,27 @@ export class AudioTrimmer {
     this.stop();
     this.undo.push({ buf: this.buf, start: this.start, end: this.end });
     if (this.undo.length > 15) this.undo.shift();
+    const oldDur = this.dur0 || 0;
     this.buf = newBuf; this.dur0 = newBuf.duration;
     // a mapper over the old markers, or the new markers themselves: cutting the marked piece out
     // leaves the markers nowhere, so that edit hands them over by hand and they stand on the seam
     const pair = Array.isArray(mapT) ? mapT : [mapT(this.start), mapT(this.end)];
     this.start = Math.min(Math.max(0, pair[0]), Math.max(0, this.dur0 - .1));
     this.end = Math.min(Math.max(pair[1], this.start + .1), this.dur0);
+    /* Красные линии - тоже разметка звука: после склейки или фиксации куска они переезжают
+       тем же преобразованием, а не остаются в старых секундах (иначе линия оказалась бы
+       на середине другой сцены). Линии, которым не нашлось места в новом звуке, уходят. */
+    if ((this.cuts || []).length && typeof mapT === 'function') {
+      this.cuts = this.cuts.map(x => Math.round(mapT(x) * 10) / 10)
+        .filter(x => x > .05 && x < this.dur0 - .05).sort((a, b) => a - b);
+    } else if ((this.cuts || []).length && oldDur > 0) {
+      const k = this.dur0 / oldDur;
+      this.cuts = this.cuts.map(x => Math.round(x * k * 10) / 10)
+        .filter(x => x > .05 && x < this.dur0 - .05).sort((a, b) => a - b);
+    }
     this._pan = null;
     this._peaks(); this._sync(); this.out();
+    this._cutsChanged();   // хозяин (клип) перекладывает сцены по новым линиям
     this.onBuf?.(this);   // сам звук изменился - хозяину стоит запомнить новый кусок
   }
   /* the file the rest of the program should use: the audio as it stands now, cut to the selection */
@@ -1548,6 +1561,9 @@ export class AudioTrimmer {
     this.q('.at-save').onclick = async () => {
       if (!this.dur0) { this.say('Сначала загрузите аудио'); return; }
       if (this.len() < .05) { this.say('Выделите кусок, который сохраняете'); return; }
+      /* «Сохранить» - момент, когда разметка считается подтверждённой: хозяин ряда (клип)
+         перекладывает тайминги сцен по линиям именно здесь, а не на каждом движении мыши. */
+      this._cutsChanged();
       if (this.start > .001 || this.end < this.dur0 - .001) {
         const from = this.start;
         this._commit(keepRanges(this.buf, [[from, this.end]]), x => x - from);

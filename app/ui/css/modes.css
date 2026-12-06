@@ -737,3 +737,11 @@
   font-size:11px;font-weight:800;border:1px solid var(--line)}
 .mk-li i.ok{color:#43d17c;border-color:rgba(67,209,124,.35);background:rgba(67,209,124,.1)}
 .mk-li i.no{color:#f0435f;border-color:rgba(240,67,95,.35);background:rgba(240,67,95,.08)}
+
+/* Инструкция карточки «Аудио» под кат: текст нужный, но один раз. */
+.instr-fold{margin-top:8px}
+.instr-fold>summary{cursor:pointer;font-size:11.5px;color:var(--tx-3);list-style:none;user-select:none}
+.instr-fold>summary:before{content:'\25B8\00A0'}
+.instr-fold[open]>summary:before{content:'\25BE\00A0'}
+.instr-fold>summary:hover{color:var(--tx-2)}
+.instr-fold small.hint,.instr-fold .hint{display:block;margin-top:8px}

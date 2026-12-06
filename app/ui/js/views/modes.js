@@ -2341,6 +2341,22 @@ export function makeRefMode(cfg) {
       if (e.len / (e.to - e.from + 1) < MARK_MIN) return;
       splitRange(e.from, e.to, e.len);
     };
+    /* Линии на волне передвинули (или нажали «Сохранить» в редакторе аудио), а привязанных
+       сцен программа не нашла - например, сцены построены без флага. Кусок всё равно остаётся
+       куском: его секунды делятся между его сценами заново, иначе тайминги живут старыми
+       границами, а волна уже другая. */
+    root._relayoutPieces = () => {
+      const cs = $$('.sc', root), secs = scSecs();
+      if (!(cfg.clipScenes && root._keepLim && root._keepLim()) || cs.length < 1) return { done: 0, left: 0 };
+      let left = 0, done = 0;
+      pieceEdges(secs).forEach(e => {
+        if (!(e.len > 0) || e.to < e.from) return;
+        if (e.len / (e.to - e.from + 1) < MARK_MIN) { left += e.len; return; }
+        left += splitRange(e.from, e.to, e.len);
+        done++;   // кусок принят таким, какой он есть: молчать после «Сохранить» нельзя
+      });
+      return { done, left: t10(left) };
+    };
     /* С флагом «Сохранить общее время клипа» ползунок сцены не ездит мимо общей длины:
        потолок ему - сколько могут отдать остальные сцены того же куска, пол - сколько они
        могут принять. Без флага ползунок свободен, как был. */
@@ -4725,13 +4741,14 @@ export function makeRefMode(cfg) {
               const before = (root._clMarks || []).slice().sort((a, b) => a - b).join(',');
               syncMarks();
               const after = (root._clMarks || []).slice().sort((a, b) => a - b).join(',');
-              if (anchors && after && after !== before) {
-                const r = root._marksToScenes(anchors);
+              if (lim.keep && after && after !== before) {
+                let r = (anchors && anchors.length) ? root._marksToScenes(anchors) : null;
+                if (!r || !r.done) r = root._relayoutPieces();   // привязанных сцен нет - кусок перекладываем по себе
                 if (r && r.done) {
                   recount();
                   toast(r.left
                     ? 'Куски между линиями переложились, но ' + r.left + ' с некуда деть: сцены куска упёрлись в свой предел (15 с, или 25 с с флагом «25 с»). Разложите сцены заново кнопкой «Сцены по маркерам» - она возьмёт минимум сцен по 25 с на каждый кусок.'
-                    : 'Длины сцен переложены по новой линии, длина клипа та же: ' + Math.round(root._clipSec || 0) + ' с. Начало сцены на линии не сдвинулось.');
+                    : 'Линии с волны приняты: тайминги сцен переложены, длина клипа та же: ' + secText(root._clipSec || 0) + '. Начало сцены на линии не сдвинулось.');
                 }
               }
               clipPaint();
@@ -5185,6 +5202,23 @@ export function makeRefMode(cfg) {
         } catch (e) { }
       };
       root._paintSrTags();
+      /* Вся длинная инструкция карточки «Аудио» - под кат. Её читают один раз, а три экрана
+         серого текста занимают место там, где человек кладёт трек и смотрит сцены. */
+      const INSTR = /^(Фон \(тег|Кнопка «Фон вкл»|Аудио есть:|Кнопки «Сцены по треку»|Кнопка «Сцены по маркерам»|Сцены по треку)/;
+      root._foldInstr = () => {
+        if (!musCard) return;
+        const hs = $$('small.hint, .hint', musCard).filter(h => INSTR.test((h.textContent || '').trim()) && !h.closest('details'));
+        if (!hs.length) return;
+        let det = $('.instr-fold', musCard);
+        if (!det) {
+          det = document.createElement('details'); det.className = 'instr-fold';
+          const sm = document.createElement('summary'); sm.textContent = 'инструкция';
+          det.append(sm); musCard.append(det);
+        }
+        hs.forEach(h => { if (h.parentElement !== det) det.append(h); });
+      };
+      queueMicrotask(() => { try { root._foldInstr(); } catch (e) { } });
+      setTimeout(() => { try { root._foldInstr(); } catch (e) { } }, 500);
       if (!$('.mus-film', musCard)) {   // three files for the whole film, on the same terms as a scene's
         const fw = document.createElement('div');
         fw.className = 'mus-film';
