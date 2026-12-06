@@ -113,6 +113,10 @@ vUpd();
 /* ---------- LIPSYNC view ---------- */
 /* Больше стольких сцен лента не держит: это уже больше часа расчёта и лента, которую человек не прочтёт. */
 export const SCENES_MAX = 80;
+/* Секунды человек видит десятых долей, а не тем, что насчитала машина: «3.5771637550251 с»
+   в карточке ничего не значит, «3,6 с» - значит. Одна функция на все места, чтобы карточка,
+   лента и подсказки не показывали одно и то же число по-разному. */
+export const secText = s => (Math.round((+s || 0) * 10) / 10).toString().replace('.', ',') + ' с';
 
 /* Номера карточек идут по DOM-порядку; карточка без номера места не занимает.
    Правило вынесено сюда: обход, навешанный на секцию, не всегда доходит до
@@ -747,6 +751,24 @@ function heroFirst(txt, nums) {
   const line = heroPicLine(nums), t = String(txt || '').trim();
   if (!line) return t;
   return t.indexOf(line) === 0 ? t : line + ' ' + t;
+}
+/* Пол и возраст герой берёт с фото, а не из текста. Напишет Сценарист «The man is
+   sitting», а на фото девушка, - модель получает два указания и спорит с текстом:
+   лицо с фото уходит, кадр портится. Слово про пол и местоимения меняем на
+   «the character»: смысл фразы тот же, глаголы остаются в единственном числе,
+   спору с фотографией не остаётся предмета. Заменяем только там, где героя задаёт
+   фото, и называем человеку каждое заменённое слово. */
+function heroGenderNeutral(txt) {
+  const NEUT = { man: 'the character', men: 'the characters', woman: 'the character', women: 'the characters',
+    guy: 'the character', guys: 'the characters', boy: 'the character', boys: 'the characters',
+    girl: 'the character', girls: 'the characters', gentleman: 'the character', lady: 'the character',
+    he: 'the character', him: 'the character', his: "the character's", hers: "the character's",
+    himself: 'the character', she: 'the character', her: "the character's", herself: 'the character' };
+  const hit = [];
+  const out = String(txt || '').replace(
+    /\b(woman|women|gentleman|lady|guys|guy|boys|boy|girls|girl|men|man|herself|himself|hers|his|him|he|she|her)\b/gi,
+    w => { const k = w.toLowerCase(); if (!NEUT[k]) return w; hit.push(w); return NEUT[k]; });
+  return { text: out, words: hit };
 }
 /* Теги аудио возвращаются в своё законное место - в строку non_diegetic_music,
    где им и положено стоять по правилам раздела, а не в конец текста за ней. */
@@ -1723,10 +1745,10 @@ export function makeRefMode(cfg) {
         if (no) no.textContent = i + 1;
         const sec = +$('input[type=range]', c).value;
         if (se) {
-          se.textContent = sec + ' с';
+          se.textContent = secText(sec);
           // за 15 секунд качество держится хуже: пусть это будет видно без наведения
           se.style.color = sec > 15 ? 'var(--pink)' : '';
-          se.title = `Длительность этой сцены: ${sec} с` + (sec > 15 ? ' · длинный режим: модель обучена до 15 с' : '') + (own ? ` · кусок аудио ${mmss(st + from)}–${mmss(st + to)}` : '');
+          se.title = `Длительность этой сцены: ${secText(sec)}` + (sec > 15 ? ' · длинный режим: модель обучена до 15 с' : '') + (own ? ` · кусок аудио ${mmss(st + from)}–${mmss(st + to)}` : '');
         }
         /* В клипе герой - трек, поэтому карточка сцены говорит, какой её кусок музыки:
            по этим границам сцены режет «Сцены по треку» и по ним же сцена берёт звук.
@@ -2063,6 +2085,47 @@ export function makeRefMode(cfg) {
       rgs.forEach((r, k) => { r.value = String(v[k]); });
       return Math.abs(diff);
     };
+    /* Ответ Сценариста лёг поверх разметки человека: сцены относятся к кускам между линиями
+       по своему началу (секунды ответа пересчитываются на длину трека), и внутри куска
+       длины подгоняются так, чтобы их сумма равнялась длине куска. Число сцен и тексты не
+       трогаем: начало куска задаёт линия, а не числа агента. Про дыры говорится прямо. */
+    const fitListToPieces = (list, marks, d) => {
+      const mk = (marks || []).map(t => Math.round(t)).filter(t => t > 0 && t < d).sort((a, b) => a - b);
+      if (!(d > 0) || !mk.length) return null;
+      const edges = [0].concat(mk, [d]);
+      const secs = list.map(x => Math.max(3, Math.round(+x.sec) || 3));
+      const tot = secs.reduce((a, b) => a + b, 0) || 1;
+      const groups = [];
+      let acc = 0;
+      for (let i = 0; i < list.length; i++) {
+        const start = acc / tot * d;
+        let p = 0;
+        while (p < edges.length - 2 && start >= edges[p + 1] - 0.001) p++;
+        (groups[p] = groups[p] || []).push(i);
+        acc += secs[i];
+      }
+      const out = list.map(x => Object.assign({}, x)), notes = [];
+      for (let p = 0; p < edges.length - 1; p++) {
+        const idxs = groups[p] || [], len = Math.max(3, edges[p + 1] - edges[p]);
+        if (!idxs.length) { notes.push('между ' + secText(edges[p]) + ' и ' + secText(edges[p + 1]) + ' с ни одной сцены не осталось'); continue; }
+        const cur = idxs.map(i => secs[i]), sum = cur.reduce((a, b) => a + b, 0) || idxs.length;
+        const v = idxs.map((i, k) => Math.max(3, Math.min(SCENE_MAX_LONG, Math.round(cur[k] * len / sum))));
+        let diff = len - v.reduce((a, b) => a + b, 0);
+        for (let g = 0; g < 400 && diff; g++) {
+          const ord = v.map((x, k) => k).sort((a, b) => diff > 0 ? v[a] - v[b] : v[b] - v[a]);
+          let moved = false;
+          for (const k of ord) {
+            if (diff > 0 && v[k] < SCENE_MAX_LONG) { v[k]++; diff--; moved = true; }
+            else if (diff < 0 && v[k] > 3) { v[k]--; diff++; moved = true; }
+            if (!diff) break;
+          }
+          if (!moved) break;
+        }
+        idxs.forEach((i, k) => { out[i].sec = v[k]; });
+        if (diff) notes.push('кусок ' + secText(len) + ' в свои сцены не влезает: лишних ' + Math.abs(diff) + ' с');
+      }
+      return { list: out, notes, pieces: edges.length - 1, lens: edges.slice(1).map((x, i) => Math.round(x - edges[i])) };
+    };
     /* «Сохранить общее время клипа»: правка одной сцены не меняет длины клипа - разница
        перетекает в сцены своего куска. Сначала идут сцены после этой, потом - до неё
        (дальше начала куска не уйти: там маркер). Уперлась в свой предел (15 с, или 25 с
@@ -2169,19 +2232,21 @@ export function makeRefMode(cfg) {
          иначе - сколько секунд накопилось до этой границы на карточках. */
       const sumTo = i => { let s = 0; for (let k = 0; k <= i && k < secs.length; k++) s += secs[k]; return s; };
       const edge = i => i < 0 ? 0 : (markAt[i] != null ? markAt[i] : sumTo(i));
+      const t10 = v => Math.round(v * 10) / 10;   // дальше десятых долей секунды страница не считает
       pieceRanges(secs).forEach(g => {
-        const len = Math.max(3 * (g.to - g.from + 1), edge(g.to) - edge(g.from - 1));
+        const len = t10(Math.max(3 * (g.to - g.from + 1), edge(g.to) - edge(g.from - 1)));
         let otherCap = 0;
         for (let j = g.from; j <= g.to; j++) otherCap += window.sceneCap(cards[j]) || SCENE_MAX;
         for (let i = g.from; i <= g.to; i++) {
           const r = $('input[type=range]', cards[i]); if (!r) continue;
           const cap = window.sceneCap(cards[i]) || SCENE_MAX;
-          const hi = Math.max(3, Math.min(cap, len - 3 * (g.to - g.from)));
+          const hi = t10(Math.max(3, Math.min(cap, len - 3 * (g.to - g.from))));
           const give = otherCap - (window.sceneCap(cards[i]) || SCENE_MAX);
-          const lo = Math.max(3, Math.min(hi, len - give));
-          r.min = String(lo); r.max = String(hi);
-          if (+r.value > hi) r.value = String(hi);
-          if (+r.value < lo) r.value = String(lo);
+          const lo = t10(Math.max(3, Math.min(hi, len - give)));
+          /* Шаг шкалы - те же десятые, что и границы куска: иначе ползунок перескакивает
+             через край куска, и человек видит секунды, которых между линиями нет. */
+          r.step = '0.1'; r.min = String(lo); r.max = String(hi);
+          r.value = String(t10(Math.max(lo, Math.min(hi, +r.value || lo))));
         }
       });
     };
@@ -2287,6 +2352,17 @@ export function makeRefMode(cfg) {
         } else if (W > 0 && clean.length > 1) {
           list = fitScenes(clean.map(x => Object.assign({}, x)), W, sl ? sl.min : 3, sl ? sl.max : 15, sl ? sl.cnt : 0);
         }
+        /* Линии человека важнее чисел Сценариста: сцены раскладываются по кускам между
+           линиями, чтобы начало сцены стояло на линии, а не там, где агенту показалось. */
+        const mkNow = (root._clMarks || []).slice();
+        if (mkNow.length && root._scTrack) {
+          const laid = fitListToPieces(list, mkNow, Math.round(root._scTrack));
+          if (laid && laid.list) {
+            list = laid.list;
+            warn('Сцены разложены по линиям трека: куски ' + laid.lens.map(x => secText(x)).join(' + ')
+              + (laid.notes.length ? '. ' + laid.notes.join('. ') : '.'));
+          }
+        }
       }
       /* The usual round trip is the same scenes with better texts. Rebuilding the cards for it threw
          away what the person had put in them - a photo gone from a scene was the price of a cleaner
@@ -2298,7 +2374,7 @@ export function makeRefMode(cfg) {
         const tags = s => new Set(((s || '').match(/<(?:Audio|Picture)\s*\d+>/g) || []));
         const real = studioTagSet(root);   // полки, под которыми правда лежит файл
         const key = t => String(t).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
-        const back = [];
+        const back = [], neutral = [];
         same.forEach((c, i) => {
           const x = list[i], ta = $('textarea', c); if (!ta) return;
           const had = tags(ta.value), got = tags(x.prompt);
@@ -2314,6 +2390,13 @@ export function makeRefMode(cfg) {
           let txt = String(x.prompt).trim();
           if (lostP.length) txt = heroFirst(txt, lostP);
           if (lostA.length) txt = putMusicTags(txt, lostA);
+          /* Пол и внешность герой берёт с фото, а не из текста: «the man» Сценариста
+             спорит с фотографией девушки, и модель портит лицо. Слово про пол и
+             местоимения становятся нейтральными, и человек видит - что заменено. */
+          if (cfg.clipScenes && (lostP.length || Array.from(got).some(t => /Picture/i.test(t) && real.has(key(t))))) {
+            const gn = heroGenderNeutral(txt);
+            if (gn.words.length) { txt = gn.text; neutral.push('сцена ' + (i + 1) + ': ' + gn.words.map(w => '«' + w + '»').join(', ')); }
+          }
           ta.value = txt;
           if (Math.round(x.sec) > 15) window.sceneLongOn(c, true);
           const sec = Math.min(window.sceneCap(c), Math.max(3, Math.round(x.sec) || 0));
@@ -2338,6 +2421,10 @@ export function makeRefMode(cfg) {
         });
         renumber(); sceneReconcile(root); recount(); refreshStates(); renderTL(); showClip(); if (root._save) root._save();
         if (back.length) { warn('Возврат из чата дописал потерянные теги: ' + back.join(' · ')); warnSoon('Сценарист изменил ленту'); }
+        /* О замене слова про пол молчать нельзя: текст сцены стал другим, и человек
+           должен видеть каким - вдруг герой в сцене не один и слово было нужно. */
+        if (neutral.length) { warn('Герой задан фото, а Сценарист назвал его по полу - текст стал нейтральным: ' + neutral.join(' · ')
+          + '. Внешность и пол модель берёт с фотографии; если слово про пол было нужно, поправьте текст сцены.'); }
         root._autoWords?.();   // сцены написаны: слова аудио 1 (в клипе - своего куска трека) слушаются по их границам
         return same.length;
       }
@@ -2418,7 +2505,7 @@ export function makeRefMode(cfg) {
           c._tags.add('sing'); c._paintTags?.();
         });
       }
-      let back = 0; const lostBack = [];
+      let back = 0; const lostBack = [], neutral = [];
       /* Перенос в два прохода. Сначала каждая сцена забирает файлы того номера места, который
          назван в её новом тексте: так фото и песня едут вместе со своим тегом, даже если сцены
          в ответе встали в другом порядке. Только то, что никто не позвал, достаётся по месту.
@@ -2464,6 +2551,16 @@ export function makeRefMode(cfg) {
         const tags = s => new Set(((s || '').match(/<(?:Audio|Picture)\s*\d+>/g) || []));
         const had = tags(k.prompt), got = tags((list[i] && list[i].prompt) || '');
         const lost = Array.from(had).filter(x => !got.has(x));
+        /* Пол и внешность герой берёт с фото: «the man» в ответе Сценариста спорит с
+           фотографией девушки, и лицо в кадре портится. Текст становится нейтральным,
+           замена называется человеку прямо. */
+        if (cfg.clipScenes) {
+          const ta0 = $('textarea', c);
+          if (ta0 && Array.from(got).some(t => /Picture/i.test(t))) {
+            const gn = heroGenderNeutral(ta0.value);
+            if (gn.words.length) { ta0.value = gn.text; neutral.push('сцена ' + (i + 1) + ': ' + gn.words.map(w => '«' + w + '»').join(', ')); }
+          }
+        }
         if (lost.length) {
           const ta = $('textarea', c);
           /* То же правило, что выше: фото - ПЕРВОЙ ФРАЗОЙ, аудио - в строку звука.
@@ -2492,6 +2589,8 @@ export function makeRefMode(cfg) {
       renumber(); sceneReconcile(root);   // номера мест не спорят друг с другом и согласуются с текстом
       root._run = Math.random().toString(36).slice(2, 12); recount(); refreshStates();
       if (lostBack.length) { warn('Возврат из чата дописал потерянные теги: ' + lostBack.join(' · ')); warnSoon('Сценарист изменил ленту'); }
+      if (neutral.length) { warn('Герой задан фото, а Сценарист назвал его по полу - текст стал нейтральным: ' + neutral.join(' · ')
+        + '. Внешность и пол модель берёт с фотографии; если слово про пол было нужно, поправьте текст сцены.'); }
       root._autoWords?.();   // сцены написаны: слова аудио 1 (в клипе - своего куска трека) слушаются по их границам
       return back;
     };
@@ -3559,11 +3658,11 @@ export function makeRefMode(cfg) {
         const rec = dn && dn.id && typeof byId === 'function' ? byId(dn.id) : null;
         const mkSec = Math.max(0, +(dn && dn.sec) || +(rec && rec.len) || 0);
         const capC = window.sceneCap(c);   // предел длины - у сцены свой: у длинной шкала 3-25
-        const mkTxt = mkSec >= 3 && Math.abs(mkSec - sec) > .05 ? ' · в клипе ' + (Math.round(mkSec * 10) / 10).toString().replace('.', ',') + ' с' : '';
-        const mk = mkSec >= 3 ? `<i class="tl-mark" style="width:calc((100% - 42px - 44px) * ${Math.round((Math.min(capC, mkSec) - 3) / (capC - 3) * 100)} / 100)" title="Красная полоска внизу: ${mkSec.toFixed(1).replace('.', ',')} с этой сцены уже лежат в готовом клипе"></i>` : '';
+        const mkTxt = mkSec >= 3 && Math.abs(mkSec - sec) > .05 ? ' · в клипе ' + secText(mkSec) : '';
+        const mk = mkSec >= 3 ? `<i class="tl-mark" style="width:calc((100% - 42px - 44px) * ${Math.round((Math.min(capC, mkSec) - 3) / (capC - 3) * 100)} / 100)" title="Красная полоска внизу: ${secText(mkSec)} этой сцены уже лежат в готовом клипе"></i>` : '';
         // the filled part of the chip is the scene's length: 3 s at the left edge, 15 s at the right
       const pct = Math.round((sec - 3) / (capC - 3) * 100);
-      return `<div class="tl-b${i === root._sel ? ' sel' : ''}${done ? (draft ? ' draft' : ' done') : old ? ' stale' : ''}${fr[i] ? ' cut' : ''}" data-i="${i}" title="${fr[i] ? 'Новый план (смена кадра). ' : ''}Тяните внутри фрагмента - время сцены · за правый край - точно · ручкой слева - порядок"><i class="tl-grip" draggable="true" data-grip="${i}" title="Сцена ${i + 1}. Кружок перетаскивает сцену и открывает её; когда сцена выбрана - кружок залит">${i + 1}</i><i class="tl-fill" style="width:calc((100% - 42px - 44px) * ${pct} / 100)"></i>${mk}<div class="tl-l">${sec} с${done ? (draft ? ' · черновик ✓' : ' · готово ✓') : old ? ' · старая версия' : ''}${mkTxt}${fr[i] ? ' · ✂ новый план' : ''}</div><i class="tl-x" data-scdel="${i}" title="Убрать эту сцену">✕</i><i class="tl-h" title="Тяните: длина сцены"></i></div>`;
+      return `<div class="tl-b${i === root._sel ? ' sel' : ''}${done ? (draft ? ' draft' : ' done') : old ? ' stale' : ''}${fr[i] ? ' cut' : ''}" data-i="${i}" title="${fr[i] ? 'Новый план (смена кадра). ' : ''}Тяните внутри фрагмента - время сцены · за правый край - точно · ручкой слева - порядок"><i class="tl-grip" draggable="true" data-grip="${i}" title="Сцена ${i + 1}. Кружок перетаскивает сцену и открывает её; когда сцена выбрана - кружок залит">${i + 1}</i><i class="tl-fill" style="width:calc((100% - 42px - 44px) * ${pct} / 100)"></i>${mk}<div class="tl-l">${secText(sec)}${done ? (draft ? ' · черновик ✓' : ' · готово ✓') : old ? ' · старая версия' : ''}${mkTxt}${fr[i] ? ' · ✂ новый план' : ''}</div><i class="tl-x" data-scdel="${i}" title="Убрать эту сцену">✕</i><i class="tl-h" title="Тяните: длина сцены"></i></div>`;
       }).join('') + '<div class="tl-b tl-add" data-add="1" style="align-items:center;justify-content:center" title="Добавить фрагмент">+</div>';
       const dmb = $('.lm-q button[data-mq="draft"]', root);
       /* Черновик доступен, только если он у режима есть. Раньше здесь всегда стояло
@@ -4006,6 +4105,8 @@ export function makeRefMode(cfg) {
               + '«<Picture 1> is the character of this scene (keep this face, hair and clothes exactly)»; номер бери ТОЛЬКО из перечисленных программой реальных мест, '
               + 'того же героя во всех сценах зови тем же тегом. Ответ без этой первой фразы не считается готовым: движок применяет фото как героя только там, где оно названо '
               + 'в описании, а тег в конце текста или в строке non_diegetic_music лицом не работает. Фото в разделе нет - первую фразу не выдумывай и тег <Picture N> не ставь. '
+              + 'ПОЛ, ВОЗРАСТ И ВНЕШНОСТЬ ГЕРОЯ НЕ НАЗЫВАЙ: их даёт фотография, а «the man» или «the woman» в тексте спорит с фото, и модель портит лицо. '
+              + 'Вместо «he», «she», «his», «her», «man», «woman» пиши «the character»; позу, движение, одежду и свет описывай подробно. '
               + 'СЛОВ ПЕСНИ В ТЕКСТ НЕ ПЕРЕНОСИ и реплик <d> про слова песни не пиши вообще: программа берёт слова не от тебя, а из поля текста песни сцены. '
               + 'Верни только список сцен, одним блоком кода, без пояснений до и после: каждая сцена начинается строкой «SCENE N | секунды», ниже идёт описание кадра на английском (60-110 слов) с тегами картинок и звука этого режима (<Picture N>, <Audio N>)'
               + '. Если сценария почти нет, разрежь его на 2-3 сцены по смыслу, но новые имена и события не выдумывай.\n\n';
@@ -4049,15 +4150,30 @@ export function makeRefMode(cfg) {
           + ' СЛОВ ПЕСНИ В ТЕКСТ НЕ ПЕРЕНОСИ и реплик <d> про слова не пиши - слова программа берёт из поля текста песни сцены, а не от тебя;'
           + ' где сказано «проигрыш» - пения и речи не выдумывай, только движение под музыку';
       };
+      /* Куски между линиями человека: Сценарист обязан их увидеть, иначе вернёт своё число
+         сцен, и длины не лягут на разметку - человек получит «4 сцены» там, где он разрезал
+         трек на три куска. */
+      const markSegLine = () => {
+        const d = Math.round(root._scTrack || 0);
+        const mk = (root._clMarks || []).map(t => Math.round(t)).filter(t => t > 0 && t < d).sort((a, b) => a - b);
+        if (!(d > 0) || !mk.length) return '';
+        const edges = [0].concat(mk, [d]), lines = [];
+        for (let i = 0; i < edges.length - 1; i++) {
+          lines.push('кусок ' + (i + 1) + ' = ' + fmtSc(edges[i]) + '-' + fmtSc(edges[i + 1]) + ' (' + secText(edges[i + 1] - edges[i]) + ')');
+        }
+        return ', трек размечен человеком красными линиями на ' + (edges.length - 1) + ' кусок: ' + lines.join('; ')
+          + '. Верни ровно ' + (edges.length - 1) + ' сцен - по одной на кусок: длительность сцены равна длительности её куска, '
+          + 'сцена не перелезает через линию, начало сцены стоит на линии; куски короче 3 с не сцен, а ошибка разметки';
+      };
       root._scWords = () => root._fillOnly
         ? ', верни список ровно из тех же сцен и в том же порядке: там, где описание уже есть, повтори его слово в слово, а пустые сцены допиши по музыке и общему смыслу клипа'
         : (root._scPlan && (root._scSegs || []).length) ? scSegLine()
-          : root._scPlan ? (root._clSel && root._scSpan && root._scSpan !== root._scTrack
+          : markSegLine() || (root._scPlan ? (root._clSel && root._scSpan && root._scSpan !== root._scTrack
               ? ', режь на сцены кусок трека с ' + root._clSel[0] + ' по ' + root._clSel[1] + ' секунд: всего '
                 + root._scPlan + ' сцен, закрой этот кусок целиком'
               : ', всего ' + root._scPlan + ' сцен на трек длиной ' + root._scTrack + ' секунд - закрой трек целиком')
             : lim.how === 'man' ? ', всего не больше ' + root._scLimits().cnt + ' сцен'
-              : ', сколько сцен - реши сам по смыслу: обычно хватает 2-8, больше 10 не пиши, если человек прямо не просил, и не меньше двух';
+              : ', сколько сцен - реши сам по смыслу: обычно хватает 2-8, больше 10 не пиши, если человек прямо не просил, и не меньше двух');
       /* Что Сценарист должен знать о метках сцен. Сам он их не ставит, но обязан писать
          так, чтобы они не врели: где поют - движение и губы в ритм музыки (слов он не
          знает и не переносит), где проигрыш - пения и речи быть не должно. */
@@ -4759,7 +4875,9 @@ export function makeRefMode(cfg) {
               + 'где участок без слов - только движение под музыку, без пения и речи. '
               + 'Героя и место бери из карточки «Изображения героя и места», если там что-то лежит; слов из чужих песен не выдумывай. '
               + 'ПЕРВАЯ ФРАЗА каждой сцены - герой её реальным тегом, например «<Picture 1> is the character of this scene (keep this face, hair and clothes exactly)», '
-              + 'и зови героя этим тегом по всему тексту: без тега в тексте фото в модель не попадает как герой, и в сценах рисуются разные люди.';
+              + 'и зови героя этим тегом по всему тексту: без тега в тексте фото в модель не попадает как герой, и в сценах рисуются разные люди. '
+              + 'ПОЛ, ВОЗРАСТ И ВНЕШНОСТЬ ГЕРОЯ НЕ НАЗЫВАЙ: их даёт фотография, а «the man» или «the woman» в тексте спорит с фото, и модель портит лицо - '
+              + 'вместо «he», «she», «his», «her», «man», «woman» пиши «the character».';
             try { srWin.sc.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) { }
             toast('Описания не было: в «Сценарии» лежит основа от трека - её можно поправить, а Сценарист уже пишет.');
           }
@@ -5399,10 +5517,25 @@ export function makeRefMode(cfg) {
         </div>
       </div>`;
     $('.mus-slot', mus).append($('.rm-media', root));
+      /* Слова трека для Сценариста: всё, что программа разобрала, с границами участков, -
+         или ничего. Раньше в чат уходили первые 15 с, подписанные «весь <Audio 1>»: агент
+         читал одну строку песни и писал сценарий по ней, думая, что знает весь трек. */
+      const trackWordsForAgent = () => {
+        if (!cfg.clipScenes) return '';
+        const parts = [];
+        $$('.sc', root).forEach((c, i) => {
+          const g = c._segWords || {}, w = String(g.words || '').trim();
+          if (!w) return;
+          parts.push('сцена ' + (i + 1) + ' (' + secText(g.a) + '–' + secText(g.b) + '): «' + w + '»');
+        });
+        if (parts.length) return 'слова трека по сценам: ' + parts.join(' | ');
+        const hw = String(clHeardWords().words || '').trim();
+        return hw ? 'весь трек: «' + hw + '»' : '';
+      };
       const sendAllToAgent = async () => {
         const items = [];
         const f0 = (root._filmFiles ? root._filmFiles() : [])[0];
-        if (f0) items.push({ file: f0, name: f0.name, where: 'фон всего ролика, тег <Audio 1>' });
+        if (f0) items.push({ file: f0, name: f0.name, where: 'фон всего ролика, тег <Audio 1>', words: trackWordsForAgent() });
         const ff = root._fauds || [];
         ff.forEach((f, j) => { if (f && j > 0) items.push({ file: f, name: f.name, where: 'образец ролика, тег <Audio ' + (1 + j) + '>', smp: j }); });
         $$('.sc', root).forEach((cc, i) => (cc._auds || []).forEach((f, j) => { if (f) items.push({ file: f, name: f.name, where: 'сцена ' + (i + 1) + ', тег <Audio ' + ((cc._baseFixed || cc._base || 10 * (i + 1)) + j) + '>', cc, j }); }));
@@ -5427,8 +5560,11 @@ export function makeRefMode(cfg) {
             if (!buf) {
               const ac = setActx();
               buf = await ac.decodeAudioData(await it.file.arrayBuffer());
-              s = 0; e = Math.min(buf.duration, 15);
-              if (buf.duration > 15) it.where += ' (обрезку не делали - берём первые 15 с)';
+              /* Аудио сцены - кусок модели (15 с); фон и образец уходят в чат целиком,
+                 сколько чат слушает: огрызок, подписанный «весь трек», вводил в заблуждение. */
+              const cap = it.cc ? 15 : 120;
+              s = 0; e = Math.min(buf.duration, cap);
+              if (buf.duration > cap) it.where += ' (в чат ушли первые ' + cap + ' с из ' + Math.round(buf.duration) + ' с)';
             }
             const piece = wavSlice(buf, s, Math.min(e, buf.duration));
             const done = await setChatAudio(piece, it.name, Math.min(e, buf.duration) - s, it.where, it.words);
