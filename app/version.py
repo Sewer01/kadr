@@ -5,8 +5,12 @@ number is higher. 2.0.0 is the first release of the independent repository: the 
 follows the fork it grew from, and UPDATE_REPO below names the releases it looks at now.
 """
 
-APP_VERSION = "2.2.219"
+APP_VERSION = "2.2.220"
 UPDATE_REPO = "Sewer01/kadr"   # whose releases this program follows
+# 2.2.220: Клип: перенос секунд между сценами запускался вообще никогда. Обработчик ползунка
+#   спрашивал флаг через `typeof lim !== 'undefined' && lim.keep`, а `lim` объявлен в другом
+#   блоке - проверка молча давала «флага нет», и цепочка не вызывалась. Флаг читают через
+#   root._keepLim(), он объявлен там же, где и сам лим.
 # 2.2.219: Клип: перенос секунд между сценами одного куска работает и на шаге в 0,1 с.
 #   Разница округлялась до целой секунды, каждый шаг перетаскивания (0,1 с) давал ноль,
 #   пересчёт тут же обновлял запас - и сцены езжали независимо (прогон: 11,2 / 11,2 при

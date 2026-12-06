@@ -3604,7 +3604,9 @@ export function makeRefMode(cfg) {
         /* «Сохранить общее время клипа» (флаг в ряду «Сцены»): соседние сцены догоняют
            правку ДО пересчёта - иначе лента и «≈ N с» посчитали бы промежуточное состояние,
            где клип стал длиннее самого себя. */
-        if (cfg.clipScenes && typeof lim !== 'undefined' && lim.keep) cascadeFrom($$('.sc', root).indexOf(c));
+        /* Флаг читаем через крючок: сам `lim` живёт в другом блоке, и `typeof lim` в этом
+           месте всегда давал 'undefined' - перенос секунд молча не запускался ни разу. */
+        if (cfg.clipScenes && root._keepLim && root._keepLim()) cascadeFrom($$('.sc', root).indexOf(c));
         recount();
       };
       $('input[type=range]', c).oninput = onDur;
@@ -3612,7 +3614,7 @@ export function makeRefMode(cfg) {
            правим по новым границам (карточка не должна врать), а переслушивать слова сами
            не зовём: это минуты работы на каждое движение ползунка. */
       $('input[type=range]', c).addEventListener('change', () => {
-        if (!(cfg.clipScenes && typeof lim !== 'undefined' && lim.keep) || !root._cascadeMoved) return;
+        if (!(cfg.clipScenes && root._keepLim && root._keepLim()) || !root._cascadeMoved) return;
         root._cascadeMoved = false;
         const sp = root._audioSpans || [], cards = $$('.sc', root);
         (root._scSegs || []).forEach((g, j) => {
@@ -4150,6 +4152,7 @@ export function makeRefMode(cfg) {
          «вручную» - своё число. Старое «без ограничений» не отличалось от «авто»
          (число всё равно решала модель) и уехало в него. Выбор запоминается для каждой студии. */
       const lim = { min: 5, max: 10, how: 'auto', n: 6 };
+      root._keepLim = () => !!lim.keep;   // крючок флага: в других блоках lim не виден
       try {
         const s = JSON.parse(localStorage.getItem('h3-scene-limits-' + cfg.mode) || 'null');
         if (s && typeof s.how === 'string') Object.assign(lim, s);
@@ -4261,7 +4264,6 @@ export function makeRefMode(cfg) {
         kl.style.cssText = 'display:inline-flex;gap:6px;align-items:center;white-space:nowrap';
         const kc = document.createElement('input');
         kc.type = 'checkbox'; kc.className = 'sr-keeptotal-c'; kc.checked = !!lim.keep;
-        root._keepLim = () => !!lim.keep;   // логика длин смотрит флаг через этот крючок
         kc.title = 'Правите одну сцену - клип остаётся той же длины: разница перекладывается на сцены, идущие следом. '
           + 'Красная линия - начало сцены, и правка его не сдвигает: секунды перекладываются внутри куска между линиями. '
           + 'Двигаете линию - длины сцен соседних кусков меняются сразу, длина клипа остаётся той же. '
