@@ -721,8 +721,12 @@ export class AudioTrimmer {
      сцены, а подписи на волне молчали - они считались от конца файла. */
   span() {
     const d = this.dur0 || 0;
-    const sel = this.start > .05 || this.end < d - .05;
-    return sel ? [Math.min(this.start, this.end), Math.max(this.start, this.end)] : [0, d];
+    const a = Math.min(this.start || 0, this.end || 0), b = Math.max(this.start || 0, this.end || 0);
+    /* Схлопнутое выделение (start = end = 0 - прибор ещё не открывали) выделением не
+       считается: иначе нулевой кусок съел бы все линии, и клип сказал бы «маркеров нет»
+       там, где человек свои линии видит. */
+    const sel = (this.start > .05 || this.end < d - .05) && b - a > 1;
+    return sel ? [a, b] : [0, d];
   }
   /* Разметка не должна умирать при закрытии программы: линии ставятся минутами. Ключ держит
      имя файла и его длительность, поэтому чужому треку разметка прошлого не наследуется. */
@@ -730,8 +734,21 @@ export class AudioTrimmer {
   _cutSave() { try { localStorage.setItem(this._cutKey(), JSON.stringify((this.cuts || []).map(x => Math.round(x * 10) / 10))); } catch (e) { } }
   _cutLoad() {
     try {
-      const raw = localStorage.getItem(this._cutKey()); if (!raw) return [];
-      const list = JSON.parse(raw);
+      const nm = String(this.name0 || this.name || ''), pre = 'h3-cuts-' + nm + '|';
+      const want = Math.round((this.dur0 || 0) * 10) / 10;
+      /* Длительность одного и того же mp3 при разных раскодах отличается на сотые доли
+         секунды (и меняется, когда кусок «фиксируют как есть»), поэтому ищем запись этого
+         файла с длиной в пределах 1,5 с, а не ровно по цифре: иначе разметка живого трека
+         исчезала, и человек слышал «маркеров нет», видя линии на волне. */
+      let best = null, bestD = 9;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i); if (!k || k.indexOf(pre) !== 0) continue;
+        const diff = Math.abs((+k.slice(pre.length) || 0) - want);
+        if (diff <= 1.5 && diff < bestD) { bestD = diff; best = k; }
+      }
+      if (!best) return [];
+      if (best !== this._cutKey()) { try { localStorage.removeItem(this._cutKey()); localStorage.setItem(best, localStorage.getItem(best)); } catch (e) { } }
+      const list = JSON.parse(localStorage.getItem(best) || '[]');
       return (Array.isArray(list) ? list : []).map(x => +x || 0).filter(x => x > .05 && x < (this.dur0 || 0) - .05).sort((a, b) => a - b);
     } catch (e) { return []; }
   }

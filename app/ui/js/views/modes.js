@@ -2250,6 +2250,30 @@ export function makeRefMode(cfg) {
       });
     };
     const pieceAt = (edges, i) => edges.find(e => i >= e.from && i <= e.to) || null;
+    /* Разложить len секунд между сценами from..to поровну, но в пределах сцены: кусок 60 с
+       на три сцены даёт по 20 с, а сцена длиннее 15 с (25 с с флагом «25 с») не собирается -
+       остаток расходится по тем, у кого ещё есть место. Возвращает, сколько некуда положить. */
+    const splitRange = (from, to, len) => {
+      const cs = $$('.sc', root), idxs = [];
+      for (let i = from; i <= to && i < cs.length; i++) if ($('input[type=range]', cs[i])) idxs.push(i);
+      if (!idxs.length) return 0;
+      const caps = idxs.map(i => window.sceneCap(cs[i]) || SCENE_MAX);
+      const v = idxs.map((i, j) => Math.min(caps[j], Math.max(MARK_MIN, t10(len / idxs.length))));
+      let diff = t10(len - v.reduce((a, b) => a + b, 0));
+      for (let g = 0; g < 200 && Math.abs(diff) >= .05; g++) {
+        const ord = v.map((x, j) => j).sort((a, b) => diff > 0 ? v[a] - v[b] : v[b] - v[a]);
+        let moved = false;
+        for (const j of ord) {
+          if (diff > .04 && v[j] < caps[j]) { const step = Math.min(diff, t10(caps[j] - v[j])); v[j] = t10(v[j] + step); diff = t10(diff - step); moved = true; }
+          else if (diff < -.04 && v[j] > MARK_MIN) { const step = Math.min(-diff, t10(v[j] - MARK_MIN)); v[j] = t10(v[j] - step); diff = t10(diff + step); moved = true; }
+          if (Math.abs(diff) < .05) break;
+        }
+        if (!moved) break;
+      }
+      idxs.forEach((i, j) => { const r = $('input[type=range]', cs[i]); r.value = String(v[j]); });
+      return Math.abs(diff);
+    };
+    root._splitRange = splitRange;
     /* «+» в клипе не приносит своих секунд: кусок делится поровну между своими сценами.
        Если на сцену выходит меньше 3 с - добавление блокируется, короче сцена не строится. */
     root._piecePlan = idx => {
@@ -2259,21 +2283,7 @@ export function makeRefMode(cfg) {
       if (!e || !(e.len > 0)) return null;
       const k = (e.to - e.from + 1) + 1;
       if (e.len / k < MARK_MIN) return { len: e.len, block: 'Кусок ' + secText(e.len) + ' на ' + k + ' сцены не делится: на каждую выходит меньше ' + MARK_MIN + ' с, а короче сцена не собирается. Поставьте линию - она разобьёт кусок.' };
-      return {
-        len: e.len, each: t10(Math.floor((e.len / k) * 10) / 10),
-        split: () => {
-          const cs = $$('.sc', root);
-          let rest = e.len;
-          for (let i = e.from; i <= e.to + 1 && i < cs.length; i++) {
-            const r = $('input[type=range]', cs[i]); if (!r) continue;
-            const cap = window.sceneCap(cs[i]) || SCENE_MAX;
-            const last = i === e.to + 1 || i === cs.length - 1;
-            const v = last ? rest : Math.max(MARK_MIN, Math.min(cap, t10(e.len / k)));
-            r.value = String(Math.max(MARK_MIN, Math.min(cap, t10(v))));
-            rest = t10(rest - (+r.value || 0));
-          }
-        },
-      };
+      return { len: e.len, each: t10(Math.floor((e.len / k) * 10) / 10), split: () => splitRange(e.from, e.to + 1, e.len) };
     };
     /* Убрали сцену - кусок не изменился: его секунды делятся между оставшимися поровну,
        иначе из куска 26 с после удаления сцены осталось бы 16, а волна бы молчала. */
@@ -2282,16 +2292,8 @@ export function makeRefMode(cfg) {
       const cs = $$('.sc', root); if (!cs.length) return;
       const e = pieceAt(pieceEdges(scSecs()), Math.max(0, Math.min(cs.length - 1, idx | 0)));
       if (!e || !(e.len > 0)) return;
-      const k = e.to - e.from + 1;
-      if (e.len / k < MARK_MIN) return;
-      let rest = e.len;
-      for (let i = e.from; i <= e.to; i++) {
-        const r = $('input[type=range]', cs[i]); if (!r) continue;
-        const cap = window.sceneCap(cs[i]) || SCENE_MAX;
-        const v = i === e.to ? rest : Math.max(MARK_MIN, Math.min(cap, t10(e.len / k)));
-        r.value = String(Math.max(MARK_MIN, Math.min(cap, t10(v))));
-        rest = t10(rest - (+r.value || 0));
-      }
+      if (e.len / (e.to - e.from + 1) < MARK_MIN) return;
+      splitRange(e.from, e.to, e.len);
     };
     /* С флагом «Сохранить общее время клипа» ползунок сцены не ездит мимо общей длины:
        потолок ему - сколько могут отдать остальные сцены того же куска, пол - сколько они
@@ -2316,8 +2318,9 @@ export function makeRefMode(cfg) {
           const hi = t10(Math.max(3, Math.min(cap, len - 3 * (k - 1))));
           /* Пол - сколько могут принять соседние сцены СВОЕГО куска. Если весь кусок в них
              не влезает (capSum < len), пола нет: пусть человек делает короче, а не упирается
-             в цифру, которую карточки физически не могут держать. */
-          const lo = capSum > len ? t10(Math.max(3, Math.min(hi, len - (capSum - cap)))) : 3;
+             в цифру, которую карточки физически не могут держать. Ровно впритык (кусок 30 с
+             на две сцены по 15 с) - пол есть, и он равен потолку: иначе сумма уползает. */
+          const lo = capSum >= len ? t10(Math.max(3, Math.min(hi, len - (capSum - cap)))) : 3;
           /* Шаг шкалы - те же десятые, что и границы куска: иначе ползунок перескакивает
              через край куска, и человек видит секунды, которых между линиями нет. */
           r.step = '0.1'; r.min = String(lo); r.max = String(hi);
@@ -4611,7 +4614,14 @@ export function makeRefMode(cfg) {
           return out.filter(t => t > 1 && t < d - 1).sort((a, b) => a - b);
         };
         const pullEdMarks = () => {
-          const ed = edMarks(), d = root._scTrack || 0;
+          const d = root._scTrack || 0;
+          const live = edTrims(true).filter(t => t && t.dur0 > 0);
+          /* Разметку перестраиваем только тогда, когда волну действительно прочитали:
+             без длины трека список линий выходит пустым, и прошлые линии пропали бы -
+             человек получил бы «маркеров нет» там, где на волне они стоят. */
+          if (!live.length || !(d > 0)) return 0;
+          const ed = edMarks();
+          root._clMarksRaw = ed.slice();   // что человек реально нарисовал - годное и нет
           /* Разметка клипа - это те линии, что стоят на волне СЕЙЧАС. Убранную линию
              держать границей сцены нельзя: в прогоне человек оставил одну линию, а
              расчёт насчитал четыре куска и столько же сцен. */
@@ -4882,10 +4892,13 @@ export function makeRefMode(cfg) {
             const pulled = syncMarks();
             const marks = (root._clMarks || []).filter(t => t >= 3 && t <= d - 3).sort((a, b) => a - b);
             if (!marks.length) {
-              toast('Маркеров нет: откройте волну трека в ряду аудио (кнопка «Править» на чипе фона), кликните по волне - жёлтая метка, «⚑ Маркер здесь» - красная линия. Ближе 3 с к другой линии или к краю трека линию поставить нельзя.');
+              const raw = root._clMarksRaw || [];
+              toast(raw.length
+                ? 'Линии на волне есть (' + raw.map(t => secText(t)).join(', ') + '), но ни одна не годится в границы сцен: между линиями и от линии до края куска нужно не меньше 3 с. Отодвиньте хотя бы одну - или уберите лишнюю.'
+                : 'Маркеров нет: откройте волну трека в ряду аудио (кнопка «Править» на чипе фона), кликните по волне - жёлтая метка, «⚑ Маркер здесь» - красная линия. Ближе 3 с к другой линии или к краю трека линию поставить нельзя.');
               return null;
             }
-            if (pulled) toast('Взял ' + pulled + ' маркер(ов) из ряда аудио: всего ' + marks.length + '.');
+            if (pulled) toast('Разметка взята с волны: ' + marks.length + ' линия(и), кусков ' + (marks.length + 1) + '.');
             const bounds = boundsOf(marks, d, SCENE_MAX_LONG).filter(([a, b]) => b - a >= 3);
             const tiny = bounds.filter(([a, b]) => b - a < 3).length;
             cutSegs = bounds.map(([a, b]) => ({ sec: Math.max(3, Math.round(b - a)), a: st0 + a, b: st0 + b }));
@@ -5561,7 +5574,10 @@ export function makeRefMode(cfg) {
       const plan = (cfg.clipScenes && root._keepLim && root._keepLim() && root._piecePlan) ? root._piecePlan(last) : null;
       if (plan && plan.block) { toast(plan.block); return; }
       addScene('', plan && plan.len > 0 ? plan.each : 10);
-      if (plan && plan.split) plan.split();
+      if (plan && plan.split) {
+        const left = plan.split();
+        if (left > .04) toast('Кусок ' + secText(plan.len) + ' целиком не лёг: ' + secText(left) + ' некуда положить - сцены упёрлись в свой предел (15 с, или 25 с с флагом «25 с»). Добавьте сцену или поставьте линию.');
+      }
       // the scene you asked for is the scene you want to write: it opens right away
       root._sel = $$('.sc', root).length - 1; root._target = root._sel;
       recount(); renderTL(); showClip(); refreshStates();
