@@ -3,7 +3,7 @@ import { $, $$, GB, ICON_AUD, ICON_IMG, ICON_VID, confirmBox, copyText, foldSlot
 import { REF_HINT, STUDIO_CAPS, studioCaps } from '../core/modes.js';
 import { LIB, MEM, QUEUE, abuf, audioName, byId, memFile, memSave, openId, openItem, registerViews, setClipAudio, setUpJob, views } from '../core/state.js';
 import { goTo, onNav } from '../core/tabs.js';
-import { AudioRow, AudioTrimmer, VideoTrimmer, actx, boundsOf, onAnyCuts, trims, wavSlice, setActx } from '../ui/audio.js';
+import { AudioRow, AudioTrimmer, VideoTrimmer, actx, onAnyCuts, trims, wavSlice, setActx } from '../ui/audio.js';
 import { ASPECTS, QUALITY, QUALITY_ALL, loraForm, mountLoras, paramsCard, r32, resFor, seedForm, sizeForm, useSeed } from '../ui/params.js';
 import { previewPanel } from '../ui/preview.js';
 import { audioTokens, ownWords, scenarioResolvers, scenarioSheetResolvers, scenarioTagRow, scenarioWindow, sceneAudioPlan, stripSceneTags, studioTagSet } from '../ui/scenario.js';
@@ -2250,6 +2250,26 @@ export function makeRefMode(cfg) {
       });
     };
     const pieceAt = (edges, i) => edges.find(e => i >= e.from && i <= e.to) || null;
+    /* Сколько сцен нужно куску длиной L и какой им быть:
+       до 15 с   - одна обычная;
+       15-25 с   - ОДНА сцена с флагом «25 с» (модель тянет 25 с, резать пополам незачем);
+       больше 25 с - минимальное число сцен по 15 с, программа добавляет их сама. */
+    const pieceScenes = L => {
+      const l = +L || 0;
+      if (!(l > 0)) return { k: 0, sec: 0, long: false };
+      if (l <= SCENE_MAX) return { k: 1, sec: t10(l), long: false };
+      if (l <= SCENE_MAX_LONG) return { k: 1, sec: t10(l), long: true };
+      const k = Math.ceil(l / SCENE_MAX);
+      return { k, sec: t10(l / k), long: false };
+    };
+    root._pieceScenes = pieceScenes;
+    /* Границы кусков между линиями (линии уже отфильтрованы правилами волны). */
+    const pieceBounds = (mk, dd) => {
+      const e = [0].concat((mk || []).filter(t => t > 0 && t < dd).sort((a, b) => a - b), [dd]), out = [];
+      for (let i = 0; i + 1 < e.length; i++) out.push([t10(e[i]), t10(e[i + 1])]);
+      return out;
+    };
+    root._pieceBounds = pieceBounds;
     /* Разложить len секунд между сценами from..to поровну, но в пределах сцены: кусок 60 с
        на три сцены даёт по 20 с, а сцена длиннее 15 с (25 с с флагом «25 с») не собирается -
        остаток расходится по тем, у кого ещё есть место. Возвращает, сколько некуда положить. */
@@ -2257,8 +2277,15 @@ export function makeRefMode(cfg) {
       const cs = $$('.sc', root), idxs = [];
       for (let i = from; i <= to && i < cs.length; i++) if ($('input[type=range]', cs[i])) idxs.push(i);
       if (!idxs.length) return 0;
+      /* Кусок 15-25 с на одну сцену - это одна сцена с флагом «25 с»: модель тянет 25 с,
+         а без флага шкала не пустила бы дальше 15 с. Для куска длиннее 25 с флаг НЕ
+         включаем: там правило - минимум сцен по 15 с, а не одна длинная. */
+      const each = t10(len / idxs.length);
+      if (len <= SCENE_MAX_LONG && each > SCENE_MAX) idxs.forEach(i => {
+        try { if ((window.sceneCap(cs[i]) || SCENE_MAX) <= SCENE_MAX) { window.sceneLongOn(cs[i], true); cs[i]._longFlagged = 1; } } catch (e) { }
+      });
       const caps = idxs.map(i => window.sceneCap(cs[i]) || SCENE_MAX);
-      const v = idxs.map((i, j) => Math.min(caps[j], Math.max(MARK_MIN, t10(len / idxs.length))));
+      const v = idxs.map((i, j) => Math.min(caps[j], Math.max(MARK_MIN, each)));
       let diff = t10(len - v.reduce((a, b) => a + b, 0));
       for (let g = 0; g < 200 && Math.abs(diff) >= .05; g++) {
         const ord = v.map((x, j) => j).sort((a, b) => diff > 0 ? v[a] - v[b] : v[b] - v[a]);
@@ -4899,10 +4926,20 @@ export function makeRefMode(cfg) {
               return null;
             }
             if (pulled) toast('Разметка взята с волны: ' + marks.length + ' линия(и), кусков ' + (marks.length + 1) + '.');
-            const bounds = boundsOf(marks, d, SCENE_MAX_LONG).filter(([a, b]) => b - a >= 3);
-            const tiny = bounds.filter(([a, b]) => b - a < 3).length;
-            cutSegs = bounds.map(([a, b]) => ({ sec: Math.max(3, Math.round(b - a)), a: st0 + a, b: st0 + b }));
-            if (tiny) toast('Сцена короче 3 секунд не делается: ' + tiny + ' участок(а) удлинены до 3 с.');
+            /* Кусок длиннее 25 с программа нарезает сама: минимум сцен по 15 с. Кусок
+               15-25 с - одна сцена с флагом «25 с», а не две по 12,5 с. */
+            const bounds = pieceBounds(marks, d).filter(([a, b]) => b - a >= 3);
+            cutSegs = [];
+            bounds.forEach(([a, b]) => {
+              const ps = pieceScenes(b - a);
+              for (let j = 0; j < ps.k; j++) {
+                const a1 = a + (b - a) * j / ps.k, b1 = a + (b - a) * (j + 1) / ps.k;
+                cutSegs.push({ sec: Math.max(3, t10(b1 - a1)), a: t10(st0 + a1), b: t10(st0 + b1), long: ps.long });
+              }
+            });
+            const longs = cutSegs.filter(x => x.long).length;
+            toast('Куски с волны разложены на сцены: ' + cutSegs.length + ' сцена(и)'
+              + (longs ? ', из них ' + longs + ' длиннее 15 с - включён флаг «25 с»' : '') + '.');
           }
           let span, tOff;
           if (cutSegs) { tOff = cutSegs[0].a; span = cutSegs[cutSegs.length - 1].b - tOff; }
