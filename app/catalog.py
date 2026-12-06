@@ -77,9 +77,9 @@ TD_GRAPH = "graphs3d/trellis.json"
 # файлы моделей: папка ядра, имя, размер и ссылка (Hugging Face, те же файлы, что в README
 # пакета 3D-Generation). Всего 7.97 ГБ - раздел «Настройки» качает их по кнопке, а не молча.
 TD_MODELS = (
-    {"role": "td_unet", "folder": "diffusion_models", "file": "trellis_2_int8_convrot.safetensors",
+    {"role": "td_unet", "folder": "diffusion_models", "file": "trellis_2_bf16.safetensors",
      "title": "3D — основная модель Trellis 2 (форма предмета)",
-     "size": 5_253_048_192, "repo": "Comfy-Org/TRELLIS.2", "page": "https://huggingface.co/Comfy-Org/TRELLIS.2"},
+     "size": 10_338_297_616, "repo": "Comfy-Org/TRELLIS.2", "page": "https://huggingface.co/Comfy-Org/TRELLIS.2"},
     {"role": "td_clip", "folder": "clip_vision", "file": "dino_v3_L_naf_fp32.safetensors",
      "title": "3D — зрение модели (DINOv3, читает картинку)",
      "size": 1_215_214_176, "repo": "Comfy-Org/Pixal3D", "page": "https://huggingface.co/Comfy-Org/Pixal3D"},
@@ -218,6 +218,9 @@ VARIANTS = {
     "fast_unet": {
         "int8": _m("FastVideo/FastVideo-FastH3-Comfy",
                    "diffusion_models/fastvideo_fasth3_8step_v2_pruned_int8_convrot.safetensors", 22.13, "diffusion_models"),
+        # точная (bf16) версия той же модели: 44 ГБ вместо 22, качество выше, расчёт медленнее
+        "bf16": _m("FastVideo/FastVideo-FastH3-Comfy",
+                   "diffusion_models/fastvideo_fasth3_8step_v2_pruned_bf16.safetensors", 44.08, "diffusion_models"),
         "nvfp4": _m("FastVideo/FastVideo-FastH3-8-Step-V2-NVFP4-Comfy",
                     "diffusion_models/fastvideo_fasth3_8step_v2_pruned_nvfp4.safetensors", 13.61, "diffusion_models"),
     },
@@ -237,9 +240,16 @@ VARIANTS = {
     "text_encoder": {
         "nvfp4": _m("Comfy-Org/MiniMax-H3", "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
                     15.69, "text_encoders"),
+        "int8": _m("Comfy-Org/MiniMax-H3", "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+                   27.14, "text_encoders"),
+        # полная точность читалки текста: 51 ГБ, держится в оперативной памяти
+        "bf16": _m("Comfy-Org/MiniMax-H3", "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors",
+                   51.51, "text_encoders"),
     },
     "video_vae": {
         "int8": _m("Comfy-Org/MiniMax-H3", "vae/minimax_h3_video_vae_int8_convrot.safetensors", 2.81, "vae"),
+        # full-precision decoder: он же отвечает за чёткость граней на готовом кадре
+        "fp16": _m("Comfy-Org/MiniMax-H3", "vae/minimax_h3_video_vae_fp16.safetensors", 5.21, "vae"),
     },
     "audio_vae": {
         "fp32": _m("Comfy-Org/MiniMax-H3", "vae/minimax_h3_audio_vae_fp32.safetensors", 0.61, "vae"),
@@ -319,6 +329,8 @@ VARIANTS = {
     "seedvr_unet": {
         "int8": _m("Comfy-Org/SeedVR2", "diffusion_models/seedvr2_3b_int8_convrot.safetensors", 3.46,
                    "diffusion_models", sub=IMG_SUB),
+        "3b_fp16": _m("Comfy-Org/SeedVR2", "diffusion_models/seedvr2_3b_fp16.safetensors", 6.78,
+                      "diffusion_models", sub=IMG_SUB),
     },
     "seedvr_vae": {
         "fp16": _m("Comfy-Org/SeedVR2", "vae/seedvr2_ema_vae_fp16.safetensors", 0.5, "vae", sub=IMG_SUB),
@@ -335,10 +347,14 @@ VARIANTS = {
     "krea_unet": {
         "int8": _m("Comfy-Org/Krea-2", "diffusion_models/krea2_turbo_int8_convrot.safetensors", 13.49,
                    "diffusion_models", sub=IMG_SUB),
+        "bf16": _m("Comfy-Org/Krea-2", "diffusion_models/krea2_turbo_bf16.safetensors", 26.28,
+                   "diffusion_models", sub=IMG_SUB),
     },
     "krea_clip": {
         "fp8": _m("Comfy-Org/Krea-2", "text_encoders/qwen3vl_4b_fp8_scaled.safetensors", 5.24,
                   "text_encoders", sub=IMG_SUB),
+        "bf16": _m("Comfy-Org/Krea-2", "text_encoders/qwen3vl_4b_bf16.safetensors", 8.88,
+                   "text_encoders", sub=IMG_SUB),
     },
     "krea_vae": {
         "bf16": _m("Comfy-Org/Krea-2", "vae/qwen_image_vae.safetensors", 0.25, "vae", sub=IMG_SUB),
@@ -354,21 +370,27 @@ VARIANTS = {
     "qwen_unet": {
         "int8": _m("Comfy-Org/Qwen-Image-2.1", "diffusion_models/qwen_image_2.1_int8_convrot.safetensors", 7.26,
                    "diffusion_models", sub=IMG_SUB),
+        "bf16": _m("Comfy-Org/Qwen-Image-2.1", "diffusion_models/qwen_image_2.1_bf16.safetensors", 14.23,
+                   "diffusion_models", sub=IMG_SUB),
     },
     "qwen_clip": {
         "int8": _m("Comfy-Org/Qwen-Image-2.1", "text_encoders/qwen3vl_8b_int8_convrot.safetensors", 9.35,
+                   "text_encoders", sub=IMG_SUB),
+        "bf16": _m("Comfy-Org/Qwen-Image-2.1", "text_encoders/qwen3vl_8b_bf16.safetensors", 17.53,
                    "text_encoders", sub=IMG_SUB),
     },
     "qwen_vae": {
         "bf16": _m("Comfy-Org/Qwen-Image-2.1", "vae/qwen_image_2.1_vae_bf16.safetensors", 0.68, "vae", sub=IMG_SUB),
     },
     # MiniMax H3 Image: picture by text and edit by up to 5 reference pictures, the same 6-step scheme.
-    # W4A8 is the light one (12.5 GB, fits 16 GB cards); int8 is heavier and cleaner.
+    # W4A8 is the light one (12.5 GB, fits 16 GB cards); int8 is heavier and cleaner; bf16 - точная версия.
     "h3img_unet": {
         "w4a8": _m("Comfy-Org/MiniMax-H3-Image", "diffusion_models/minimax_h3_image_pruned_w4a8.safetensors",
                    12.55, "diffusion_models"),
         "int8": _m("Comfy-Org/MiniMax-H3-Image", "diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors",
                    20.98, "diffusion_models"),
+        "bf16": _m("Comfy-Org/MiniMax-H3-Image", "diffusion_models/minimax_h3_image_pruned_bf16.safetensors",
+                   40.23, "diffusion_models"),
     },
     "h3img_vae": {
         "fp16": _m("Comfy-Org/MiniMax-H3-Image", "vae/minimax_h3_image_vae_fp16.safetensors", 1.17, "vae"),
@@ -423,6 +445,17 @@ MODEL_SHA256 = {
     "Comfy-Org/Qwen-Image-2.1|diffusion_models/qwen_image_2.1_int8_convrot.safetensors": "cb74113cb03faecd79611b01fd7fd642f0aa60d6f0b95086abee214d75eaa57d",
     "Comfy-Org/Qwen-Image-2.1|text_encoders/qwen3vl_8b_int8_convrot.safetensors": "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f",
     "Comfy-Org/Qwen-Image-2.1|vae/qwen_image_2.1_vae_bf16.safetensors": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+    "Comfy-Org/Krea-2|diffusion_models/krea2_turbo_bf16.safetensors": "78bbf8f4165eda19cea3cb06c78089221932a39e2eed8af9da741f942c47ffb3",
+    "Comfy-Org/Krea-2|text_encoders/qwen3vl_4b_bf16.safetensors": "36f3ff447ef59201722e8f9ce6020c9819fdcfba6aa2608c4e09b1c0ce114e34",
+    "Comfy-Org/MiniMax-H3-Image|diffusion_models/minimax_h3_image_pruned_bf16.safetensors": "a767f5325db019588b3491a93d80288d336c826a7aeb87bec67675e554367222",
+    "Comfy-Org/MiniMax-H3|text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors": "600d567f6a9629c8574e8e7041b199bdd9c59a986afa7906910a81919610607d",
+    "Comfy-Org/MiniMax-H3|text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors": "bc2ced0fbea64757fa9acddccfc0b3f4819d1dcf1da6c124d690d368be283923",
+    "Comfy-Org/MiniMax-H3|vae/minimax_h3_video_vae_fp16.safetensors": "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522",
+    "Comfy-Org/Qwen-Image-2.1|diffusion_models/qwen_image_2.1_bf16.safetensors": "89f4158d066cc33906a199fca85634f766892dd78f49b6698dabf187ac86c4bc",
+    "Comfy-Org/Qwen-Image-2.1|text_encoders/qwen3vl_8b_bf16.safetensors": "68bdc82bc1b66851162ae656225e7e2068166b603db19bd5d5a3b90eb12669a9",
+    "Comfy-Org/SeedVR2|diffusion_models/seedvr2_3b_fp16.safetensors": "98669fd2c06df5eca88baf68cd5c478775c8e61fc110e598c52b350145ea2660",
+    "Comfy-Org/TRELLIS.2|diffusion_models/trellis_2_bf16.safetensors": "bf8ebe29f2d73722ca8a17b7aa65ef07650eb26d04799ae600482058f96921b5",
+    "FastVideo/FastVideo-FastH3-Comfy|diffusion_models/fastvideo_fasth3_8step_v2_pruned_bf16.safetensors": "d44a963fc56784dc38696a40680e6aa17c6b221e80a32f01d33f9a3ccc3a2ebd",
     "Comfy-Org/RelayVSR|diffusion_models/relayvsr_x2_lightx2v_int8_convrot.safetensors": "240e75e0c17cf2845d559b25254a230ff7458f81449d7a8c5e7e3fb8275c7b3c",
     "Comfy-Org/RelayVSR|vae/relayvsr_flash_vae_x2_fp32.safetensors": "b5bb0339acb5b52545911ea29a51b4c5b805776a779222b5a14591571f42e21c",
     "Comfy-Org/SeedVR2|diffusion_models/seedvr2_3b_int8_convrot.safetensors": "c3dec8bcc5916843a8a858572970597462e1f2dc598d6dfd818f6cd40f53a157",
@@ -698,14 +731,14 @@ MODE_OPTIONAL = {
 ALL_ROLES = list(VARIANTS)
 
 # The user's original files, for connecting to an existing ComfyUI that already has them.
-DEFAULT_CHOICE = {"h3img_unet": "w4a8", "h3img_vae": "fp16", "fast_unet": "int8", "lipsync_unet": "full", "text_encoder": "nvfp4", "video_vae": "int8",
-                  "audio_vae": "fp32", "ref2v_turbo_lora": "bf16", "upscaler": "2d_fp16", "preview": "taeh3",
+DEFAULT_CHOICE = {"h3img_unet": "bf16", "h3img_vae": "fp16", "fast_unet": "bf16", "lipsync_unet": "full", "text_encoder": "int8", "video_vae": "fp16",
+                  "audio_vae": "fp32", "ref2v_turbo_lora": "v1.1_8step", "upscaler": "2d_fp16", "preview": "taeh3",
                   "action_unet": "int8", "speed_slider_lora": "v1.1", "action_upscaler": "lms", "vocal_model": "fp16",
                   "realism_lora": "v1", "motion_repair_lora": "v2", "pika_lora": "hd8", "dmad_lora": "v1", "swap_lora": "v15", "sla_lora": "bf16",
-                  "krea_unet": "int8", "krea_clip": "fp8", "krea_vae": "bf16", "kreareal_unet": "fp8", "kreareal_lora": "v2",
-                  "qwen_unet": "int8", "qwen_clip": "int8", "qwen_vae": "bf16",
+                  "krea_unet": "bf16", "krea_clip": "bf16", "krea_vae": "bf16", "kreareal_unet": "fp8", "kreareal_lora": "v2",
+                  "qwen_unet": "bf16", "qwen_clip": "bf16", "qwen_vae": "bf16",
                   "flux_unet": "fp8", "flux_clip": "bf16", "flux_vae": "bf16",
-                  "seedvr_unet": "int8", "seedvr_vae": "fp16", "relayvsr_unet": "x2", "relayvsr_vae": "x2"}
+                  "seedvr_unet": "3b_fp16", "seedvr_vae": "fp16", "relayvsr_unet": "x2", "relayvsr_vae": "x2"}
 
 # Файлы 3D регистрируются теми же ролями, что и все остальные модели, - только тогда они
 # появляются в «Настройках» → «Модели» такими же строками с настоящей кнопкой «Скачать»: тот же
@@ -748,14 +781,21 @@ PROFILES = {
              "about": "Самые лёгкие версии: меньше качать и меньше памяти, качество немного ниже"},
     "standard": {"title": "Стандарт", "h3img_unet": "w4a8", "lipsync_unet": "v2", "action_unet": "int8",
                  "about": "Облегчённая (pruned) Singularity v2: ~20 ГБ вместо 34, качество почти как у полной. Подходит для видеокарт 12–16 ГБ"},
-    "max": {"title": "Максимум", "h3img_unet": "int8", "lipsync_unet": "full", "action_unet": "int8",
-            "about": "Полные модели, как в исходных workflow"},
+    "max": {"title": "Максимум", "h3img_unet": "bf16", "lipsync_unet": "v2_full", "action_unet": "int8",
+            "about": "Полные модели точных весов: Singularity v2 целиком (34 ГБ), H3 Image в bf16 - "
+                     "качество выше, расчёт медленнее"},
 }
 
 
 def recommended_profile(hw):
+    """Приоритет - качество: «Максимум» ставится всякий раз, когда полные веса куда лечь.
+
+    ComfyUI держит не влезшее в видеопамять в оперативной, поэтому бюджет - это VRAM + RAM,
+    а не одна видеопамять: 16 ГБ карты и 64 ГБ памяти хватает на полную модель, просто
+    расчёт идёт медленнее. Скорость здесь сознательно вторична.
+    """
     vram, ram = hw.get("vram_gb") or 0, hw.get("ram_gb") or 0
-    if vram + ram >= 48 and vram >= 24:  # "max" puts the full ~32 GB Singularity: too heavy for 16 GB cards
+    if vram >= 16 and ram >= 48:
         return "max"
     if vram + ram >= 40:
         return "standard"
@@ -788,9 +828,10 @@ def choose_models(hw, profile=None):
                      h3img_unet=PROFILES[profile].get("h3img_unet", "int8"))
     notes = []
 
-    if blackwell and vram >= 16:
+    if blackwell and vram >= 16 and ram < 48:
         choice["fast_unet"] = "nvfp4"
-        notes.append("Видеокарта RTX 50-й серии: для генерации видео берём версию NVFP4 — она легче и быстрее на этих картах.")
+        notes.append("Видеокарта RTX 50-й серии, но памяти мало: для генерации видео берём NVFP4 — она легче и быстрее. "
+                     "Полную bf16-версию можно выбрать вручную в «Настройках» → «Модели».")
 
     if hw.get("nvidia") and 0 < (hw.get("driver") or 0) < MIN_DRIVER:
         notes.insert(0, f"Драйвер видеокарты устарел ({hw['driver']:g}). Нужен {MIN_DRIVER} или новее, иначе ComfyUI не запустится — обновите драйвер.")
