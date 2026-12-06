@@ -2239,21 +2239,31 @@ export function makeRefMode(cfg) {
       }
       const markAt = {};
       anchorPairs(secs).forEach(o => { const m = (root._clMarks || [])[o.j]; if (m != null) markAt[o.k] = m; });
-      /* Секунда левой (правой) стороны куска: если сторона стоит на линии - секунда линии,
-         иначе - сколько секунд накопилось до этой границы на карточках. */
+      /* Кусок дорожки, из которого собирается клип: выделенное место, а не весь файл. */
+      const sel = (root._clSel && root._clSel[1] > root._clSel[0]) ? root._clSel : null;
+      const pieceA = sel ? sel[0] : 0;
+      const pieceB = sel ? sel[1] : (+root._scTrack || 0);
       const sumTo = i => { let s = 0; for (let k = 0; k <= i && k < secs.length; k++) s += secs[k]; return s; };
-      const edge = i => i < 0 ? 0 : (markAt[i] != null ? markAt[i] : sumTo(i));
       const t10 = v => Math.round(v * 10) / 10;   // дальше десятых долей секунды страница не считает
       pieceRanges(secs).forEach(g => {
-        const len = t10(Math.max(3 * (g.to - g.from + 1), edge(g.to) - edge(g.from - 1)));
-        let otherCap = 0;
-        for (let j = g.from; j <= g.to; j++) otherCap += window.sceneCap(cards[j]) || SCENE_MAX;
+        /* Длина куска берётся с ВОЛНЫ: левый край - линия (или начало выделенного куска),
+           правый - линия (или конец куска). Брать её из суммы карточек нельзя: тогда
+           ограничение кормит само себя - ползунки уезжают вниз все вместе, len тает вместе
+           с ними, и в конце концы шкалы схлопываются на 3 с (так и было в прогоне). */
+        const left = markAt[g.from - 1] != null ? markAt[g.from - 1] : (g.from === 0 ? pieceA : sumTo(g.from - 1));
+        const right = markAt[g.to] != null ? markAt[g.to] : (g.to === secs.length - 1 ? pieceB : sumTo(g.to));
+        const k = g.to - g.from + 1;
+        const len = t10(Math.max(3 * k, (right > left ? right : (pieceB > pieceA ? pieceB : sumTo(g.to))) - left));
+        let capSum = 0;
+        for (let j = g.from; j <= g.to; j++) capSum += window.sceneCap(cards[j]) || SCENE_MAX;
         for (let i = g.from; i <= g.to; i++) {
           const r = $('input[type=range]', cards[i]); if (!r) continue;
           const cap = window.sceneCap(cards[i]) || SCENE_MAX;
-          const hi = t10(Math.max(3, Math.min(cap, len - 3 * (g.to - g.from))));
-          const give = otherCap - (window.sceneCap(cards[i]) || SCENE_MAX);
-          const lo = t10(Math.max(3, Math.min(hi, len - give)));
+          const hi = t10(Math.max(3, Math.min(cap, len - 3 * (k - 1))));
+          /* Пол - сколько могут принять соседние сцены СВОЕГО куска. Если весь кусок в них
+             не влезает (capSum < len), пола нет: пусть человек делает короче, а не упирается
+             в цифру, которую карточки физически не могут держать. */
+          const lo = capSum > len ? t10(Math.max(3, Math.min(hi, len - (capSum - cap)))) : 3;
           /* Шаг шкалы - те же десятые, что и границы куска: иначе ползунок перескакивает
              через край куска, и человек видит секунды, которых между линиями нет. */
           r.step = '0.1'; r.min = String(lo); r.max = String(hi);
@@ -4593,6 +4603,9 @@ export function makeRefMode(cfg) {
                 }
               }
               clipPaint();
+              /* Границы кусков сдвинулись - шкалы сцен должны перестроиться сразу, даже
+                 если пересчёт длин не тронул ни одну сцену. */
+              root._fitSliders && root._fitSliders();
             } catch (e) { }
           });
         }
