@@ -728,18 +728,19 @@ export class AudioTrimmer {
     const sel = (this.start > .05 || this.end < d - .05) && b - a > 1;
     return sel ? [a, b] : [0, d];
   }
-  /* Разметка не должна умирать при закрытии программы: линии ставятся минутами. Ключ держит
-     имя файла и его длительность, поэтому чужому треку разметка прошлого не наследуется. */
-  _cutKey() { return 'h3-cuts-' + String(this.name0 || this.name || '') + '|' + (Math.round((this.dur0 || 0) * 10) / 10); }
+  /* Разметка не должна умирать при закрытии программы: линии ставятся минутами. Имя в ключе
+     без расширения и без хвостов «-фрагмент»/-«-кусок»: тот же звук после фиксации куска
+     приходит под другим именем, и разметка должна остаться на нём. */
+  _cutName() { return String(this.name0 || this.name || '').replace(/\.[a-z0-9]+$/i, '').replace(/(-фрагмент|-кусок)+$/g, ''); }
+  _cutKey() { return 'h3-cuts-' + this._cutName() + '|' + (Math.round((this.dur0 || 0) * 10) / 10); }
   _cutSave() { try { localStorage.setItem(this._cutKey(), JSON.stringify((this.cuts || []).map(x => Math.round(x * 10) / 10))); } catch (e) { } }
   _cutLoad() {
     try {
-      const nm = String(this.name0 || this.name || ''), pre = 'h3-cuts-' + nm + '|';
+      const pre = 'h3-cuts-' + this._cutName() + '|';
       const want = Math.round((this.dur0 || 0) * 10) / 10;
       /* Длительность одного и того же mp3 при разных раскодах отличается на сотые доли
-         секунды (и меняется, когда кусок «фиксируют как есть»), поэтому ищем запись этого
-         файла с длиной в пределах 1,5 с, а не ровно по цифре: иначе разметка живого трека
-         исчезала, и человек слышал «маркеров нет», видя линии на волне. */
+         секунды, поэтому ищем запись этого файла с длиной в пределах 1,5 с, а не ровно по
+         цифре: иначе разметка живого трека исчезала. */
       let best = null, bestD = 9;
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i); if (!k || k.indexOf(pre) !== 0) continue;
@@ -747,7 +748,6 @@ export class AudioTrimmer {
         if (diff <= 1.5 && diff < bestD) { bestD = diff; best = k; }
       }
       if (!best) return [];
-      if (best !== this._cutKey()) { try { localStorage.removeItem(this._cutKey()); localStorage.setItem(best, localStorage.getItem(best)); } catch (e) { } }
       const list = JSON.parse(localStorage.getItem(best) || '[]');
       return (Array.isArray(list) ? list : []).map(x => +x || 0).filter(x => x > .05 && x < (this.dur0 || 0) - .05).sort((a, b) => a - b);
     } catch (e) { return []; }
@@ -842,6 +842,9 @@ export class AudioTrimmer {
   async setFile(f, silent, piece) {
     if (!f) return;
     this.stop();
+    /* Что стояло в приборе ДО загрузки: нужно, чтобы разметка уцелела, когда тот же звук
+       приходит под другим именем или с другой на сотые длительностью. */
+    const old = { dur: this.dur0 || 0, cuts: (this.cuts || []).slice() };
     try { this.buf = await (actx = actx || new AudioContext()).decodeAudioData(await f.arrayBuffer()); }
     catch { this.say('Не удалось прочитать этот аудиофайл'); return; }
     /* piece: этот файл - уже отрезанный кусок, принесённый из прошлого запуска, а не целое
@@ -858,9 +861,16 @@ export class AudioTrimmer {
        когда кусок оказывался длиннее, чем модель дослушивает. */
     this.start = 0; this.end = this.dur0; this.undo = []; this._pan = null;
     this.mark = this.dur0 ? 0 : null;
-    /* Разметка прошлого запуска возвращается, но только своему файлу: ключ держит имя и
-       длительность. Чужому треку линии не наследуются никогда. */
-    this.cuts = this._cutLoad();
+    /* Разметка прошлого запуска возвращается, но только своему файлу. Тот же звук под другим
+       именем (кусок «зафиксировали как есть», файл переписали) переносится на новую длину:
+       иначе человек видел линии на волне и слышал «маркеров нет». */
+    const oldDur = old.dur, oldCuts = old.cuts;
+    let carried = [];
+    if (oldDur > 0 && this.dur0 > 0 && Math.abs(this.dur0 - oldDur) <= 1.5 && oldCuts.length) {
+      const k = this.dur0 / oldDur;
+      carried = oldCuts.map(x => Math.round(x * k * 10) / 10).filter(x => x > .05 && x < this.dur0 - .05).sort((a, b) => a - b);
+    }
+    this.cuts = carried.length ? carried : this._cutLoad();
     this.zoom = 1; this.q('.at-zr').value = 1; paintRange(this.q('.at-zr'));
     if (this.q('.at-pm')) { this.q('.at-pm').value = '0,6'; this.q('.at-pk').value = '0,25'; }
     if (this.q('.at-pz')) this.q('.at-pz').hidden = true;
