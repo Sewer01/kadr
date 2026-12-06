@@ -2142,8 +2142,11 @@ export function makeRefMode(cfg) {
       const cards = $$('.sc', root), rgs = cards.map(cc => $('input[type=range]', cc));
       if (idx < 0 || cards.length < 2 || !root._clipSec || rgs.some(r => !r)) return;
       const now = rgs.reduce((q, r) => q + (+r.value || 0), 0);
-      let need = Math.round(now - root._clipSec);   // > 0: правка добавила секунд - следующие отдают; < 0: принимают
-      if (!need) return;
+      /* Разница берётся в десятых: шаг шкалы с флагом - тоже десятые, а округление до целой
+         секунды съедало каждый шаг перетаскивания (0,1 с -> 0), пересчёт тут же обновлял
+         запас, и сцены одного куска жили независимо - «связь не работает вообще». */
+      let need = Math.round((now - root._clipSec) * 10) / 10;   // > 0: правка добавила секунд - следующие отдают; < 0: принимают
+      if (Math.abs(need) < .05) return;
       const secs = scSecs(), old = secs.slice();
       /* Кусок ищется по Секундам ДО правки: правка сдвинула границу своей сцены, и
          искать линию по уже сдвинутым секундам значило бы «потерять» маркер и залезть
@@ -2156,13 +2159,16 @@ export function makeRefMode(cfg) {
       for (const i of order) {
         if (!need) break;
         const cc = cards[i], r = rgs[i], v = +r.value || 0;
+        /* Границы берутся у самой шкалы: с флагом ей заданы пол и потолок куска, и лезть за
+           них нельзя - браузер всё равно вернул бы значение обратно, а остаток повис бы. */
+        const lo = +r.min > 0 ? +r.min : 3, hi = +r.max > 0 ? +r.max : (window.sceneCap(cc) || SCENE_MAX);
         if (need > 0) {
-          const take = Math.min(need, Math.max(0, v - 3));
-          if (take > 0) { r.value = v - take; need -= take; }
+          const take = Math.min(need, Math.max(0, Math.round((v - lo) * 10) / 10));
+          if (take > 0) { r.value = String(Math.round((v - take) * 10) / 10); need = Math.round((need - take) * 10) / 10; }
         } else {
-          if (+r.max < 25 && v - need > 15) window.sceneLongOn(cc, true);   // длиннее 15 сцена умеет только со своим флагом
-          const cap = window.sceneCap(cc), give = Math.min(-need, Math.max(0, cap - v));
-          if (give > 0) { r.value = v + give; need += give; }
+          if (hi < 25 && v - need > 15) window.sceneLongOn(cc, true);   // длиннее 15 сцена умеет только со своим флагом
+          const cap = Math.max(window.sceneCap(cc) || SCENE_MAX, hi), give = Math.min(-need, Math.max(0, Math.round((cap - v) * 10) / 10));
+          if (give > 0) { r.value = String(Math.min(cap, Math.round((v + give) * 10) / 10)); need = Math.round((need + give) * 10) / 10; }
         }
       }
       root._cascadeMoved = true;
