@@ -57,7 +57,7 @@
 /* Слова своего участка трека - поле на карточке сцены. В клипе оно видно всегда (свои
    карточные флаги пения сняты), в киностудиях - при включённом «Рот открывается под <Audio 1>». */
 .sc-seg{margin-top:6px}
-.sc-seg textarea{width:100%;margin-top:4px;font-size:12.5px;line-height:1.4;field-sizing:fixed;height:calc(2.8em + 10px);min-height:0;overflow-y:auto;resize:vertical}
+.sc-seg textarea{width:100%;margin-top:4px;font-size:12.5px;line-height:1.4;field-sizing:content;height:auto;min-height:calc(4.2em + 10px);max-height:none;overflow-y:auto;resize:vertical}
 .sc-seg[hidden]{display:none}
 /* Флаг самой сцены «Слова <Audio 1> этой сцены, только для информации» под полем слов:
    тот же вид, что у соседнего флага карточки («Сменить план здесь»), и короткая честная
@@ -237,7 +237,7 @@
 
 .cw-pb small{color:var(--dim);font-weight:500;margin-left:6px}
 
-.cw-pp textarea{min-height:84px;background:var(--surface)}
+.cw-pp textarea{min-height:calc(4.65em + 22px);height:auto;max-height:none;resize:vertical;background:var(--surface)}
 
 .cw-asp{grid-column:span 2}
 
@@ -698,7 +698,7 @@
   justify-content:center;border:1px solid var(--line-2);border-radius:999px;background:var(--bg-2);
   font-family:var(--mono);font-size:13px;font-weight:700}
 .mk-c input[type=range]{flex:1 1 150px;max-width:280px}
-.mk-cell textarea{min-height:66px;width:100%}
+.mk-cell textarea{min-height:calc(4.65em + 22px);height:auto;max-height:none;resize:vertical;width:100%}
 /* два числа подряд - в один ряд: «Граней в итоговой модели» и «Сглаживание рёбер» */
 .mk-pair{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
 /* выбор «что сохраняем» - полоса режима вверху страницы, как «Видео из картинки /

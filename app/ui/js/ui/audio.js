@@ -716,16 +716,35 @@ export class AudioTrimmer {
     this._wire(); this._hint();
   }
   len() { return Math.max(0, this.end - this.start); }
-  /* Меньше 3 с сцена не собирается, поэтому и кусок между линиями (как и от края файла
+  /* Кусок дорожки, который реально пойдёт в клип: выделенное место, а не весь файл. Линии и
+     длины кусков надо мерить от его краёв: иначе у границы выделения оставался хвост короче
+     сцены, а подписи на волне молчали - они считались от конца файла. */
+  span() {
+    const d = this.dur0 || 0;
+    const sel = this.start > .05 || this.end < d - .05;
+    return sel ? [Math.min(this.start, this.end), Math.max(this.start, this.end)] : [0, d];
+  }
+  /* Разметка не должна умирать при закрытии программы: линии ставятся минутами. Ключ держит
+     имя файла и его длительность, поэтому чужому треку разметка прошлого не наследуется. */
+  _cutKey() { return 'h3-cuts-' + String(this.name0 || this.name || '') + '|' + (Math.round((this.dur0 || 0) * 10) / 10); }
+  _cutSave() { try { localStorage.setItem(this._cutKey(), JSON.stringify((this.cuts || []).map(x => Math.round(x * 10) / 10))); } catch (e) { } }
+  _cutLoad() {
+    try {
+      const raw = localStorage.getItem(this._cutKey()); if (!raw) return [];
+      const list = JSON.parse(raw);
+      return (Array.isArray(list) ? list : []).map(x => +x || 0).filter(x => x > .05 && x < (this.dur0 || 0) - .05).sort((a, b) => a - b);
+    } catch (e) { return []; }
+  }
+  /* Меньше 3 с сцена не собирается, поэтому и кусок между линиями (как и от края куска
      до линии) короче 3 с быть не может: такую линию не ставим и не пускаем в это место
      при перетаскивании. Пустая строка - можно, строка - почему нельзя. Хозяину, которому
      линии нужны не для сцен, правило можно выключить: cutMin: 0. */
   cutClash(t) {
-    const d = this.dur0 || 0, mn = this.cutMin;
-    if (!mn || !(d > 0)) return '';
+    const sp = this.span(), mn = this.cutMin;
+    if (!mn || !(sp[1] - sp[0] > 0)) return '';
     const near = (this.cuts || []).map(x => Math.abs(x - t)).sort((a, b) => a - b)[0];
-    if (t < mn) return 'от начала трека меньше ' + mn + ' с';
-    if (d - t < mn) return 'до конца трека меньше ' + mn + ' с';
+    if (t - sp[0] < mn) return 'от начала куска меньше ' + mn + ' с';
+    if (sp[1] - t < mn) return 'до конца куска меньше ' + mn + ' с';
     if (near != null && near < mn) return 'до соседней линии меньше ' + mn + ' с';
     return '';
   }
@@ -747,7 +766,7 @@ export class AudioTrimmer {
   }
   sceneBounds(maxSec) { return boundsOf(this.cutList(), this.dur0, maxSec); }
   _cutsChanged() {
-    this._sync();
+    this._sync(); this._cutSave();   // линии того же файла переживают перезапуск программы
     try { this.onCuts?.(this); } catch (e) { }
     /* Хозяин клипа слушает линии во всех приборах сразу: рядов аудио на странице
        несколько, и человек рисует там, где ему видно волну. */
@@ -801,7 +820,7 @@ export class AudioTrimmer {
       /* Одно предложение про метку вместо трёх подсказок на ряд: рука узнаёт её по цвету, а
          не по тексту, и текст нужен один раз - когда метку ставят впервые. */
       + (this.dur0 ? ' Клик по волне (без протяжки) ставит жёлтую метку: от неё слушает ▶, на неё встаёт «Маркер здесь», красную линию можно тянуть, клик по ней - убрать.'
-         + (this.cutMin ? ' Ближе ' + this.cutMin + ' с к другой линии или к краю трека линию не пустим: короче куска сцена не соберётся.' : '') : '');
+         + (this.cutMin ? ' Ближе ' + this.cutMin + ' с к другой линии или к краю куска линию не пустим: короче куска сцена не соберётся.' : '') : '');
   }
   async setFile(f, silent, piece) {
     if (!f) return;
@@ -821,7 +840,10 @@ export class AudioTrimmer {
        нужно было тянуть ручки. Про предел строки рядом предупреждение - оно и раньше висело,
        когда кусок оказывался длиннее, чем модель дослушивает. */
     this.start = 0; this.end = this.dur0; this.undo = []; this._pan = null;
-    this.mark = this.dur0 ? 0 : null; this.cuts = [];   // разметка прошлого трека новому не наследуется
+    this.mark = this.dur0 ? 0 : null;
+    /* Разметка прошлого запуска возвращается, но только своему файлу: ключ держит имя и
+       длительность. Чужому треку линии не наследуются никогда. */
+    this.cuts = this._cutLoad();
     this.zoom = 1; this.q('.at-zr').value = 1; paintRange(this.q('.at-zr'));
     if (this.q('.at-pm')) { this.q('.at-pm').value = '0,6'; this.q('.at-pk').value = '0,25'; }
     if (this.q('.at-pz')) this.q('.at-pz').hidden = true;
@@ -847,8 +869,8 @@ export class AudioTrimmer {
      равными сценами, а начало сцены всё равно стоит на маркере. Один расчёт кормит и
      подписи на волне, и счётчик под ней, поэтому оба меняются на каждое движение линии. */
   gapPlan(cap) {
-    const d = this.dur0 || 0;
-    const edges = [0, ...(this.cuts || []).map(x => +x || 0).filter(x => x > .05 && x < d - .05).sort((a, b) => a - b), d];
+    const sp = this.span();
+    const edges = [sp[0], ...(this.cuts || []).map(x => +x || 0).filter(x => x > sp[0] + .05 && x < sp[1] - .05).sort((a, b) => a - b), sp[1]];
     const out = [];
     for (let i = 0; i + 1 < edges.length; i++) {
       const a = edges[i], b = edges[i + 1], sec = b - a;
@@ -867,7 +889,7 @@ export class AudioTrimmer {
     const sum = plan.reduce((q, p) => q + p.n, 0);
     const txt = !on ? '' : (n
       ? 'маркеров: ' + n + (this.sceneCap > 0
-        ? ' · сцен выйдет ' + sum + ': ' + plan.map(p => Math.round(p.sec) + ' с'
+        ? ' · сцен выйдет ' + sum + ': ' + plan.map(p => secTxt(p.sec) + ' с'
           + (p.n > 1 ? ' → ' + p.n + ' по ' + secTxt(p.each) + ' с' : '')).join(' · ')
         : ' · сцен по ним выйдет ' + (n + 1))
       : 'маркеров нет: метка стоит на ' + (this.mark == null ? '—' : this.mark.toFixed(1).replace('.', ',') + ' с'));
@@ -954,8 +976,8 @@ export class AudioTrimmer {
       plan.forEach((p, j) => {
         const s = cutlens.children[j], x0 = px(p.a), x1 = px(p.b);
         s.style.left = Math.round((x0 + x1) / 2) + 'px';
-        s.textContent = Math.round(p.sec) + ' с' + (p.n > 1 ? ' → ' + p.n : '');
-        s.title = Math.round(p.sec) + ' с между маркерами'
+        s.textContent = secTxt(p.sec) + ' с' + (p.n > 1 ? ' → ' + p.n : '');
+        s.title = secTxt(p.sec) + ' с между маркерами'
           + (p.n > 1 ? ' · делится на ' + p.n + ' сцен по ' + secTxt(p.each) + ' с' : ' · одна сцена');
         s.hidden = (x1 - x0) < 44;
       });
@@ -1277,12 +1299,16 @@ export class AudioTrimmer {
       const want = this.tAt(Math.min(1, Math.max(0, (e.clientX - r.left) / Math.max(1, r.width))));
       /* Линию не пускаем ближе 3 с к соседней и к краю файла: короче куска сцена не
          соберётся, а «непослушная» линия без объяснения выглядит как сломанная разметка. */
-      const mn = this.cutMin || 0;
-      let v = Math.max(.05, Math.min(this.dur0 - .05, want));
+      const mn = this.cutMin || 0, sp = this.span();
+      let v = Math.max(sp[0] + .05, Math.min(sp[1] - .05, want));
       if (mn) {
-        const lo = (this._grabCut > 0 ? this.cuts[this._grabCut - 1] : 0) + mn;
-        const hi = (this._grabCut < this.cuts.length - 1 ? this.cuts[this._grabCut + 1] : this.dur0) - mn;
-        if (hi > lo) { const w = v; v = Math.max(lo, Math.min(hi, v)); if (v !== w) this._cutBlocked = 1; }
+        const lo = (this._grabCut > 0 ? this.cuts[this._grabCut - 1] : sp[0]) + mn;
+        const hi = (this._grabCut < this.cuts.length - 1 ? this.cuts[this._grabCut + 1] : sp[1]) - mn;
+        const w = v;
+        /* Места на 3 с с двух сторон может не быть вовсе (узкое выделение) - тогда линию
+           кладём в середину и говорим почему, а не оставляем там, где её поймали. */
+        v = hi > lo ? Math.max(lo, Math.min(hi, v)) : (lo + hi) / 2;
+        if (Math.abs(v - w) > .001) this._cutBlocked = 1;
       }
       this.cuts[this._grabCut] = v;
       this._paint(); this._markInfo();
@@ -1297,7 +1323,7 @@ export class AudioTrimmer {
       }
       if (this._cutBlocked) {
         this._cutBlocked = 0;
-        this.say('Линия не пошла дальше: ближе ' + this.cutMin + ' с к соседней линии или к краю трека кусок в сцену не соберётся.');
+        this.say('Линия не пошла дальше: ближе ' + this.cutMin + ' с к соседней линии или к краю куска кусок в сцену не соберётся.');
       }
       this._cutsChanged();
     };

@@ -144,7 +144,7 @@
    three-line window, and shrinking the buttons to give it room would make them harder to hit */
 #agIn{flex:1 0 100%;order:-1;height:88px;min-height:64px}
 
-.ag-comp textarea{order:-2;min-height:56px;max-height:180px;flex:1 1 0;min-width:0}
+.ag-comp textarea{order:-2;min-height:calc(4.65em + 22px);max-height:none;resize:vertical;flex:1 1 0;min-width:0}
 
 .ag-comp #agSend{order:-1}
 
@@ -198,7 +198,7 @@
 
 .ag-att>div:hover b{filter:brightness(1.25)}
 
-.ag-audio textarea{height:30px;min-height:30px;max-height:30px;resize:none;overflow:auto;font-size:13px}
+.ag-audio textarea{min-height:calc(4.65em + 22px);height:auto;max-height:none;resize:vertical;overflow:auto;font-size:13px}
 
 /* What a message carries - the audios, the pictures and the video frames - is put away by default:
    four audios with a window each used to eat the whole column, the prompt field fell out of the

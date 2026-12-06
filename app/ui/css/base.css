@@ -370,7 +370,7 @@ h1{font-size:26px;font-weight:800;letter-spacing:-.02em}
 .ip .go,.ip .stop{margin-top:12px}
 
 
-textarea{width:100%;min-height:64px;height:110px;resize:vertical;background:var(--bg-2);border:1px solid var(--line);border-radius:12px;padding:13px 14px;outline:none;line-height:1.55}
+textarea{width:100%;min-height:calc(4.65em + 26px);height:auto;max-height:none;resize:vertical;background:var(--bg-2);border:1px solid var(--line);border-radius:12px;padding:13px 14px;outline:none;line-height:1.55}
 
 textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 
@@ -794,7 +794,7 @@ img.pr-media{object-position:center 38%}
 
 .pblock .pb-ru{margin:0;padding:10px 14px;border-top:1px dashed var(--line-2);font-size:12.5px;line-height:1.55;color:var(--text-2, var(--text));background:var(--bg-2)}
 
-.pblock pre{margin:0;padding:12px 14px;font-family:var(--mono);font-size:12px;line-height:1.55;white-space:pre-wrap;max-height:340px;overflow:auto}
+.pblock pre{margin:0;padding:12px 14px;font-family:var(--mono);font-size:12px;line-height:1.55;white-space:pre-wrap;min-height:calc(4.65em + 24px);max-height:none;overflow:auto;resize:vertical}
 
 .pblock .pb-act{display:flex;gap:8px;padding:8px 10px;border-top:1px solid var(--line);background:var(--surface);flex-wrap:wrap}
 

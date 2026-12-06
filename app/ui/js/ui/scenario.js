@@ -934,7 +934,12 @@ export async function sendPrompt(blk, to) {
     }
     // строки про звук принадлежат сцене: раньше такая строка вырезалась вместе со всем текстом,
     // написанным на ней; снимаем только префикс поля описания, чтобы программа поставила выравнивание сама
-    const clean = t => t.split('\n').map(l => l.replace(/^\s*integrated_multimodal_description\s*:\s*(\[Shot \d+\]\s*)?/i, '')).join('\n').trim();
+    const clean = t => t.split('\n')
+      .map(l => l.replace(/^\s*integrated_multimodal_description\s*:\s*(\[Shot \d+\]\s*)?/i, ''))
+      /* Та же метка приходит и без префикса поля: «[Shot 1] Live-action, cinematic…» первой
+         строкой. Это разметка ответа, а не описание кадра - в модели она только мешает. */
+      .map(l => l.replace(/^\s*\[shot\s*\d+\]\s*/i, ''))
+      .join('\n').trim();
     const scenesMade = list.map(x => ({ prompt: clean(x.text.join('\n')), sec: x.sec, fresh: x.fresh })).filter(x => x.prompt);
     {   // the model sometimes copies a scene instead of moving the story on: say it out loud, do not generate the same clip four times
       const key = s => s.prompt.toLowerCase().replace(/<[^>]+>/g, '').replace(/\W+/g, ' ').trim();
@@ -1084,7 +1089,8 @@ export async function sendPrompt(blk, to) {
   if (to === 'lipsync' && au && !back) await setDropFile($('#aFile'), au);   // a returned draft keeps its own song
   if (to === 'swap' || to === 'refs') { const r = await handVids(RM[to].root); vUsed = r.used; vAll = r.all; }
   goTo(to);
-  const name = { video: '«Видео»', lipsync: '«Клип»', refs: '«Видеостудия»', actor: '«Актёр»', swap: '«Замена»', action: '«Экшн-видео»', actionsc: '«Экшн фильм»', long: '«Киностудия»', krea: '«Изображение по тексту»', qwen: '«Изображения»' }[to];
+  const name = ({ video: '«Видео»', lipsync: '«Клип»', refs: '«Видеостудия»', actor: '«Актёр»', swap: '«Замена»', action: '«Экшн-видео»', actionsc: '«Экшн фильм»', long: '«Киностудия»', clipsc: '«Большой музыкальный клип»', krea: '«Изображение по тексту»', qwen: '«Изображения»' })[to]
+    || 'свой раздел';   // имени нет в списке - пусть toast скажет общее слово, а не «undefined»
   toast(`${back ? 'Черновик вернулся в' : 'Промпт перенесён в режим'} ${name}` + (back ? ', ваши файлы остались на местах' : '') + (files.length && to !== 'video' && to !== 'krea' ? ' вместе с изображениями' : '')
     + (vUsed ? ` и видео: ${vUsed}` : '') + (vidFiles.length > vUsed ? ` (видео в чате ${vidFiles.length}, раздел принимает ${vAll || 1}: лишние не перенесены)` : '') + (to === 'lipsync' && !back ? (au ? ' и аудио — выделите нужный фрагмент' : ' — добавьте аудио') : ''));
 }

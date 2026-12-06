@@ -28,7 +28,7 @@
 .rl-f{display:grid;gap:4px;margin-bottom:8px;min-width:0}
 .rl-f label{font-size:11px;font-weight:700;display:flex;justify-content:space-between;gap:8px}
 .rl-f label small{font-weight:400;font-size:10px;color:var(--muted)}
-.rl-f textarea{min-height:38px;height:40px;resize:vertical;line-height:1.35}
+.rl-f textarea{min-height:calc(4.2em + 12px);height:auto;max-height:none;resize:vertical;line-height:1.35}
 .rl-f input,.rl-f select,.rl-f textarea{width:100%;min-width:0}
 .rl-in{background:var(--bg-2);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12.5px;color:var(--text);box-sizing:border-box}
 .rl-in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}

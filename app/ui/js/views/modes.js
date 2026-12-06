@@ -2214,9 +2214,13 @@ export function makeRefMode(cfg) {
     root._markMin = MARK_MIN;
     root._markClash = (t, list, d) => {
       if (!(d > 0)) return '';
+      /* Кусок, из которого собирается клип, - выделенное место дорожки, а не весь файл:
+         правило 3 с меряется от его краёв, иначе у границы выделения оставался хвост,
+         в сцену не влезающий. */
+      const sel = (root._clSel && root._clSel[1] - root._clSel[0] > 2) ? root._clSel : [0, d];
       const near = (list || []).map(x => Math.abs(x - t)).sort((a, b) => a - b)[0];
-      if (t < MARK_MIN) return 'от начала трека меньше ' + MARK_MIN + ' с';
-      if (d - t < MARK_MIN) return 'до конца трека меньше ' + MARK_MIN + ' с';
+      if (t - sel[0] < MARK_MIN) return 'от начала куска меньше ' + MARK_MIN + ' с';
+      if (sel[1] - t < MARK_MIN) return 'до конца куска меньше ' + MARK_MIN + ' с';
       if (near != null && near < MARK_MIN) return 'до соседней линии меньше ' + MARK_MIN + ' с';
       return '';
     };
@@ -4531,22 +4535,26 @@ export function makeRefMode(cfg) {
         };
         const edMarks = () => {
           const d = root._scTrack || 0, out = [];
-          edTrims(true).forEach(t => (t.cuts || []).forEach(x => out.push(+x || 0)));
+          /* Линия вне выделенного куска - не линия клипа: в клип пойдёт выделенное место,
+             поэтому и разметку читаем только внутри него. Секунды линии - десятые: машинные
+             доли длины куска человек видеть не должен, от них съезжали ползунки сцен. */
+          edTrims(true).forEach(t => {
+            const sp = (t.span && t.span()) || [0, d];
+            (t.cuts || []).forEach(x => { const v = Math.round((+x || 0) * 10) / 10; if (v > sp[0] + .5 && v < sp[1] - .5) out.push(v); });
+          });
           return out.filter(t => t > 1 && t < d - 1).sort((a, b) => a - b);
         };
         const pullEdMarks = () => {
-          const ed = edMarks(); if (!ed.length) return 0;
-          const have = (root._clMarks || []).slice(), d = root._scTrack || 0;
-          const added = [];
-          /* Линия из прибора переезжает на стороны сцен только если кусок от неё не короче
-             3 с: иначе появилась бы разметка, по которой сцена не строится. */
-          ed.forEach(t => {
-            if (have.some(x => Math.abs(x - t) <= 1) || added.some(x => Math.abs(x - t) <= 1)) return;
-            if (root._markClash(t, have.concat(added), d)) return;
-            added.push(t);
-          });
-          if (added.length) root._clMarks = [...have, ...added].sort((a, b) => a - b);
-          return added.length;
+          const ed = edMarks(), d = root._scTrack || 0;
+          /* Разметка клипа - это те линии, что стоят на волне СЕЙЧАС. Убранную линию
+             держать границей сцены нельзя: в прогоне человек оставил одну линию, а
+             расчёт насчитал четыре куска и столько же сцен. */
+          const next = ed.filter(t => !root._markClash(t, ed.filter(x => x !== t), d));
+          const have = root._clMarks || [];
+          const same = next.length === have.length && next.every((x, i) => Math.abs((have[i] || 0) - x) <= .05);
+          if (same) return 0;
+          root._clMarks = next;
+          return next.length;
         };
         /* Секунды трека, линии и выделение читаются из приборов разметки: их на странице
            несколько, и человек рисует там, где ему видно волну. */
@@ -4554,11 +4562,11 @@ export function makeRefMode(cfg) {
           const f = trackFile();
           if (!f) { root._clMarks = []; root._clSel = null; root._scTrack = 0; return 0; }
           if (f._h3dur) root._scTrack = f._h3dur;
-          const n = pullEdMarks();
           const t = edTrims(true)[0];
+          /* Выделение читаем ДО разметки: правило 3 с меряет от краёв куска, а не файла. */
           if (t && t.dur0) root._clSel = (t.start > .02 || t.end < t.dur0 - .02)
-            ? [Math.round(t.start), Math.round(t.end)] : null;
-          return n;
+            ? [Math.round(t.start * 10) / 10, Math.round(t.end * 10) / 10] : null;
+          return pullEdMarks();
         };
         root._syncMarks = syncMarks;
         /* Линию передвинули в любом из приборов - длины сцен соседних кусков перекладываются
@@ -4881,7 +4889,11 @@ export function makeRefMode(cfg) {
              Пустое окно заполняем основой от самого трека и идём дальше - человек успевает
              поправить текст, пока Сценарист читает. */
           if (srWin.sc && !srWin.sc.value.trim()) {
-            const nm = (trackFile() || {}).name || 'трек', mm = fmt(tOff) + '-' + fmt(tOff + span);
+            /* Имя трека - без хвоста .wav/.mp3: после «Оставить выделенное» программа
+               держит кусок как wav, а человек в ряду видит своё имя файла; спорить из-за
+               расширения в тексте задания незачем. */
+            const nm = String(((trackFile() || {}).name || 'трек')).replace(/\.[^.]+$/, '');
+            const mm = fmt(tOff) + '-' + fmt(tOff + span);
             srWin.sc.value = 'Клип по треку «' + nm + '» (' + mm + '). Сцен ' + segs.length + ', каждая - свой участок трека. '
               + 'Пиши сцену в ритм музыки и по настроению музыки: СЛОВ ПЕСНИ в текст не переноси и реплик <d> про слова не пиши - слова программа берёт не от тебя, а из поля текста песни на карточке сцены; '
               + 'где участок без слов - только движение под музыку, без пения и речи. '
