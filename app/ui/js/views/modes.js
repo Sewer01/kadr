@@ -1869,9 +1869,30 @@ export function makeRefMode(cfg) {
          один, а не «первая неготовая» (readyUpTo на ленте, где всё готово, сразу выдаёт конец,
          и кнопка ограничивалась одной сценой). Одиночный пуск сцены идёт по-прежнему. */
       const k = root._chainAll ? (root._chainPart == null ? 0 : root._chainPart + 1) : readyUpTo();
-      if (root._chainEnd != null && k > root._chainEnd) { root._chainPart = null; root._chainEnd = null; root._chainAll = null; return; }
-      if (k >= all.length) { root._chainPart = null; root._chainEnd = null; root._chainAll = null; toast('Все сцены готовы. Клипы лежат в Библиотеке: склейте их в «Монтаже». Память всё ещё держит ComfyUI - «Освободить память» в карточке сцен.'); return; }
-      if (!all[k].querySelector('textarea').value.trim()) { root._chainPart = null; root._chainAll = null; toast(`Сцена ${k + 1} пустая: опишите её, и нажмите «Сделать все сцены» снова.`); return; }
+      /* Пустые сцены, пройденные молча, - чтобы сказать о них один раз в конце. */
+      const skipSay = () => {
+        const s = root._chainSkip || []; root._chainSkip = null;
+        return s.length ? ' Без ' + s.length + ' пустых сцен: ' + s.join(', ') + '-я. Опишите их и запустите сцену под её текстом.' : '';
+      };
+      if (root._chainEnd != null && k > root._chainEnd) {
+        const s = skipSay();
+        root._chainPart = null; root._chainEnd = null; root._chainAll = null;
+        if (s) toast(s.trim());
+        return;
+      }
+      if (k >= all.length) {
+        root._chainPart = null; root._chainEnd = null; root._chainAll = null;
+        toast('Все описанные сцены готовы. Клипы лежат в Библиотеке: склейте их в «Монтаже». Память всё ещё держит ComfyUI - «Освободить память» в карточке сцен.' + skipSay());
+        return;
+      }
+      if (!all[k].querySelector('textarea').value.trim()) {
+        /* Пустая сцена не имеет права останавливать всю ленту: «Сделать все сцены» делает те,
+           что описаны. Одиночный пуск без текста по-прежнему говорит причину сразу. */
+        (root._chainSkip = root._chainSkip || []).push(k + 1);
+        if (!root._chainAll) { root._chainPart = null; root._chainAll = null; toast(`Сцена ${k + 1} пустая: опишите её, и нажмите «Сделать все сцены» снова.`); return; }
+        root._chainPart = k;
+        return chainNext();
+      }
       if (root._chainAll && made(all[k])) all[k]._var = (all[k]._var || 0) + 1;   // новый вариант, а не молча затёртый прежний клип
       root._chainPart = k; root._target = k; $('.go', $('.rm-preview', root)).click();
     };
@@ -1896,14 +1917,17 @@ export function makeRefMode(cfg) {
       }
       const all = $$('.sc', root);
       if (!all.length) { toast('Сцен нет: сначала напишите сценарий или добавьте сцену'); return; }
-      if (!all[0].querySelector('textarea').value.trim()) { toast('Сцена 1 пустая: опишите её, и нажмите «Сделать все сцены» снова.'); return; }
+      const first = all.findIndex(c => (c.querySelector('textarea').value || '').trim());
+      if (first < 0) { toast('Все сцены пустые: опишите хотя бы одну, и нажмите «Сделать все сцены» снова.'); return; }
       /* Кнопка называется «Сделать ВСЕ сцены» - она ведёт ленту с первой до последней,
          даже если все сцены уже готовы. Прежнее «переделать выбранную» оставляло человеку
-         ощущение, что кнопка запустила «только третью». */
-      root._chainEnd = null; root._chainAll = true; root._chainPart = null;
-      if (made(all[0])) all[0]._var = (all[0]._var || 0) + 1;
-      root._chainPart = 0; root._target = 0; $('.go', $('.rm-preview', root)).click();
-      toast('Переделываем все сцены заново: с первой до последней (' + all.length + '), даже если клип уже есть.');
+         ощущение, что кнопка запустила «только третью». Пустые сцены лента проходит молча
+         и называет их в конце: из-за одной пустой карточки вся лента не вставала. */
+      root._chainEnd = null; root._chainAll = true; root._chainPart = first - 1;
+      root._chainSkip = first > 0 ? all.slice(0, first).map((_, i) => i + 1) : [];
+      chainNext();
+      toast('Переделываем все сцены заново: с первой до последней (' + all.length + ')'
+        + (first > 0 ? ', пропущено пустых в начале: ' + first : '') + ', даже если клип уже есть.');
     };
     root._next = () => { const n = $$('.sc', root).length; return Math.min(n - 1, root._target != null ? root._target : readyUpTo()); };
     S.len = () => { if (root._mode !== 'parts') return total(); const r = $$('.sc input[type=range]', root)[root._next()]; return r ? +r.value : total(); };
@@ -2417,23 +2441,32 @@ export function makeRefMode(cfg) {
     };
     root._setScenes = list => {   // from the agent: replace all scenes
       if (!list.length) return 0;
-      /* Сценарист дописывал пустые сцены: всё, что в них уже было написано, должно
-         вернуться нетронутым - вставка отвечает всем списком сразу. */
+      /* «Дописать пустые сцены» - не перестройка ленты, а текст в пустые карточки.
+         Ответ приходит списком на все сцены, и прежняя перекладка (границы, дубли,
+         раскладка по кускам трека) ломала разметку: сцены менялись местами, секунды
+         уезжали, написанное съезжало на чужие карточки. Здесь берутся только тексты
+         пустых сцен; секунды, порядок, линии и уже написанные тексты не трогаются. */
       if (root._fillOnly) {
-        const keepTxt = root._fillKeep || [];
-        queueMicrotask(() => {
-          const n = root._fillOnly;
-          root._fillOnly = 0; root._fillKeep = null;
-          let fixed = 0;
-          $$('.sc', root).forEach((c, i) => {
-            const ta = c._win && c._win.ta, old = keepTxt[i];
-            if (ta && old && old.trim() && ta.value !== old) {
-              ta.value = old; ta.dispatchEvent(new Event('input', { bubbles: true })); fixed++;
-            }
-          });
-          root.renumber?.(); if (root._save) root._save();
-          toast('Сценарист дописал пустые сцены' + (fixed ? ', ' + fixed + ' уже написанных не тронуты' : ''));
+        const n = root._fillOnly, keepTxt = root._fillKeep || [];
+        root._fillOnly = 0; root._fillKeep = null;
+        const cards = $$('.sc', root);
+        let wrote = 0, held = 0;
+        list.forEach((x, i) => {
+          const c = cards[i]; if (!c) return;
+          const ta = c._win && c._win.ta, old = String(keepTxt[i] || '');
+          if (old.trim()) {
+            if (ta && ta.value !== old) { ta.value = old; ta.dispatchEvent(new Event('input', { bubbles: true })); held++; }
+            return;
+          }
+          const t = String((x && (x.prompt || x.text)) || '');
+          if (!t.trim() || !ta || ta.value.trim()) return;
+          ta.value = t; ta.dispatchEvent(new Event('input', { bubbles: true })); wrote++;
         });
+        queueMicrotask(() => { try { root.renumber?.(); if (root._save) root._save(); } catch (e) { } });
+        toast('Сценарист дописал ' + wrote + ' пустых сцен'
+          + (held ? ', ' + held + ' написанных не тронуты' : '')
+          + (list.length !== cards.length ? ', а в ответе ' + list.length + ' сцен на ' + cards.length + ' карточек: лишние выброшены, лента не перестроена' : ''));
+        return cards.length;
       }
       /* Границы сцен человек задаёт в карточке «Сценарий». Сюда приходит ответ
          Сценариста, и он обязан уложиться: иначе «не больше 4 сцен по 8 секунд»
@@ -5581,7 +5614,8 @@ export function makeRefMode(cfg) {
         if (!g) { toast('Окно Сценариста не найдено - обратитесь к карточке «Сценарий»'); return; }
         root._fillKeep = all.map(c => ((c._win && c._win.ta) || {}).value || '');
         root._fillOnly = empty.length;
-        toast('Сценарист дописывает ' + empty.length + ' сцен');
+        const n = empty.length, word = (n % 10 === 1 && n % 100 !== 11) ? 'сцену' : ([2, 3, 4].includes(n % 10) && !([12, 13, 14].includes(n % 100))) ? 'сцены' : 'сцен';
+        toast('Сценарист дописывает ' + n + ' ' + word + ': тексты встанут в пустые карточки, лента и тайминги не перестроятся');
         g.click();
       };
       {
