@@ -2250,19 +2250,33 @@ export function makeRefMode(cfg) {
       });
     };
     const pieceAt = (edges, i) => edges.find(e => i >= e.from && i <= e.to) || null;
-    /* Сколько сцен нужно куску длиной L и какой им быть:
-       до 15 с   - одна обычная;
+    /* Сколько сцен нужно куску длиной L и какими им быть:
+       до 15 с   - одна обычная сцена;
        15-25 с   - ОДНА сцена с флагом «25 с» (модель тянет 25 с, резать пополам незачем);
-       больше 25 с - минимальное число сцен по 15 с, программа добавляет их сама. */
+       больше 25 с - МИНИМАЛЬНОЕ число сцен с пределом 25 с: 30 с = 2 х 15, 40 с = 2 х 20,
+       60 с = 3 х 20. Делится поровну - так не остаётся хвоста короче 3 с. */
     const pieceScenes = L => {
       const l = +L || 0;
       if (!(l > 0)) return { k: 0, sec: 0, long: false };
-      if (l <= SCENE_MAX) return { k: 1, sec: t10(l), long: false };
-      if (l <= SCENE_MAX_LONG) return { k: 1, sec: t10(l), long: true };
-      const k = Math.ceil(l / SCENE_MAX);
-      return { k, sec: t10(l / k), long: false };
+      const k = Math.max(1, Math.ceil(l / SCENE_MAX_LONG)), sec = t10(l / k);
+      return { k, sec, long: sec > SCENE_MAX };
     };
     root._pieceScenes = pieceScenes;
+    /* Убрать сцену внутри куска можно, только если кусок раскладывается на оставшиеся
+       сцены. Иначе привязанная к маркеру сцена остаётся на месте: без неё разметка
+       сыплется, а человек потом пересобирает весь клип. */
+    root._removeGuard = idx => {
+      if (!(cfg.clipScenes && root._keepLim && root._keepLim())) return '';
+      const cs = $$('.sc', root);
+      if (cs.length < 2) return '';
+      const e = pieceAt(pieceEdges(scSecs()), Math.max(0, Math.min(cs.length - 1, idx | 0)));
+      if (!e) return '';
+      const left = e.to - e.from;   // столько сцен останется в куске
+      if (left < 1) return 'В куске между линиями осталась одна сцена: убрать её нельзя, кусок без сцены не соберётся. Чтобы убрать сцену совсем, выключите флаг «Сохранить общее время клипа».';
+      const need = pieceScenes(e.len).k;
+      if (left < need) return 'Сцена привязана к маркеру: кусок ' + secText(e.len) + ' требует минимум ' + need + ' сцен, а после удаления останется ' + left + ' - разметка собьётся. Выключите флаг «Сохранить общее время клипа» (в «Сценарии», под кнопками) - тогда сцену можно убрать.';
+      return '';
+    };
     /* Границы кусков между линиями (линии уже отфильтрованы правилами волны). */
     const pieceBounds = (mk, dd) => {
       const e = [0].concat((mk || []).filter(t => t > 0 && t < dd).sort((a, b) => a - b), [dd]), out = [];
@@ -2277,11 +2291,10 @@ export function makeRefMode(cfg) {
       const cs = $$('.sc', root), idxs = [];
       for (let i = from; i <= to && i < cs.length; i++) if ($('input[type=range]', cs[i])) idxs.push(i);
       if (!idxs.length) return 0;
-      /* Кусок 15-25 с на одну сцену - это одна сцена с флагом «25 с»: модель тянет 25 с,
-         а без флага шкала не пустила бы дальше 15 с. Для куска длиннее 25 с флаг НЕ
-         включаем: там правило - минимум сцен по 15 с, а не одна длинная. */
+      /* Сцене длиннее 15 с нужен флаг «25 с» - включаем его сами: без него шкала не
+         пустила бы дальше 15 с, и секунды куска «некуда положить» оказались бы враньём. */
       const each = t10(len / idxs.length);
-      if (len <= SCENE_MAX_LONG && each > SCENE_MAX) idxs.forEach(i => {
+      if (each > SCENE_MAX && each <= SCENE_MAX_LONG) idxs.forEach(i => {
         try { if ((window.sceneCap(cs[i]) || SCENE_MAX) <= SCENE_MAX) { window.sceneLongOn(cs[i], true); cs[i]._longFlagged = 1; } } catch (e) { }
       });
       const caps = idxs.map(i => window.sceneCap(cs[i]) || SCENE_MAX);
@@ -3894,6 +3907,10 @@ export function makeRefMode(cfg) {
         e.stopPropagation();
         if ($$('.sc', root).length < 2) { toast('Оставлена одна сцена - из одной ролик не соберёшь'); return; }
         const idx = +x.dataset.scdel, c = $$('.sc', root)[idx]; if (!c) return;
+        /* Сцена, привязанная к маркеру, не убирается молча: без неё кусок не раскладывается
+           на сцены, и разметка сыплется - человек правит потом весь клип. */
+        const noDel = root._removeGuard ? root._removeGuard(idx) : '';
+        if (noDel) { toast(noDel); warnSoon('Сцена привязана к маркеру'); return; }
         /* Removing a scene takes its text with it, and the ribbon does not show what was thrown away.
            The cross now asks first; «Шаг назад» stays the way back if the person changes his mind. */
         confirmBox('Убрать сцену ' + (idx + 1) + ' с ленты?',
@@ -4351,7 +4368,23 @@ export function makeRefMode(cfg) {
         klRow.className = 'row sr-keeptotal-row';
         klRow.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap';
         klRow.append(kl);
-        root._keepRow = klRow;   // ряд ставится под кнопками разметки: см. stRow.after(...)
+        root._keepRow = klRow;
+        /* Флаг привязки длины - не в карточке «Аудио» и не в ленте: он про то, как сцены
+           держат время, и место ему в «Сценарии», сразу под рядом кнопок («Новый сценарий»,
+           «Сцены по треку», «Сцены по маркерам»). */
+        root._mountKeepRow = () => {
+          const bs = $$('button', srCard);
+          const hit = bs.find(b => /^Новый сценарий/.test((b.textContent || '').trim()))
+            || bs.find(b => /^Сцены по маркерам/.test((b.textContent || '').trim()))
+            || bs.find(b => /^Сцены по треку/.test((b.textContent || '').trim()));
+          const row = hit && hit.parentElement;
+          if (row) { if (klRow.parentElement !== row) row.after(klRow); return true; }
+          /* Кнопок разметки ещё нет (карточка собрана без них, или трек ещё не положен):
+             ряд не прячем, а живёт в конце карточки «Сценарий» - флаг должен быть виден. */
+          if (klRow.parentElement !== srCard) srCard.append(klRow);
+          return false;
+        };
+        queueMicrotask(() => root._mountKeepRow());
         kc.addEventListener('change', () => {
           lim.keep = kc.checked;
           root._fitSliders && root._fitSliders();
@@ -4691,7 +4724,7 @@ export function makeRefMode(cfg) {
                 if (r && r.done) {
                   recount();
                   toast(r.left
-                    ? 'Куски между линиями переложились, но ' + r.left + ' с некуда деть: сцены куска упёрлись в свой предел (15 с, или 25 с с флагом «25 с»). Разбейте кусок ещё сценой или верните линию.'
+                    ? 'Куски между линиями переложились, но ' + r.left + ' с некуда деть: сцены куска упёрлись в свой предел (15 с, или 25 с с флагом «25 с»). Разложите сцены заново кнопкой «Сцены по маркерам» - она возьмёт минимум сцен по 25 с на каждый кусок.'
                     : 'Длины сцен переложены по новой линии, длина клипа та же: ' + Math.round(root._clipSec || 0) + ' с. Начало сцены на линии не сдвинулось.');
                 }
               }
@@ -5043,6 +5076,8 @@ export function makeRefMode(cfg) {
         };
         bPlan.onclick = () => runPlan(0);
         bCuts.onclick = () => runPlan(1);
+        /* Кнопки разметки встали в карточку «Сценарий» - ряд флага привязки переезжает под них. */
+        queueMicrotask(() => { try { root._mountKeepRow && root._mountKeepRow(); } catch (e) { } });
         /* Слова своего куска трека слушаются не здесь: обычный «Новый сценарий» идёт своим
            чередом, а распознавание стартует, когда сцены разложены (root._autoWords в конце
            раскладки) - только тогда границы сцен настоящие. Кнопка «Сцены по треку» слушает
@@ -5060,7 +5095,7 @@ export function makeRefMode(cfg) {
         const stRow = $('.lm-start', root) && $('.lm-start', root).closest('div');
         /* Флаг держания общей длины и пояснение про линии ставятся под строкой «Начать с»:
            они про те же линии и про те же сцены, а не про границы длительности в ряду «Сцены». */
-        const waveBlock = [info, cvHint, root._keepRow].filter(Boolean);
+        const waveBlock = [info, cvHint].filter(Boolean);   // флаг привязки живёт в «Сценарии», под кнопками
         if (stRow) { stRow.after(...waveBlock); }
         else {
           const mc = $('.lm-snd', root) && $('.lm-snd', root).closest('.card');
@@ -5321,7 +5356,7 @@ export function makeRefMode(cfg) {
            стоят инфо о треке и пояснение про линии - едут вместе с ним. */
         const stIn = $('.lm-start', root), stRow = stIn && stIn.closest('div');
         if (stRow) {
-          const wave = $$('.cl-info, .cl-wave-hint, .sr-keeptotal-row', root);
+          const wave = $$('.cl-info, .cl-wave-hint', root);
           $('.mus-filmrow', root).after(stRow);
           if (wave.length) stRow.after(...wave);
         }
