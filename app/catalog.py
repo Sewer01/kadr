@@ -737,7 +737,7 @@ DEFAULT_CHOICE = {"h3img_unet": "bf16", "h3img_vae": "fp16", "fast_unet": "bf16"
                   "realism_lora": "v1", "motion_repair_lora": "v2", "pika_lora": "hd8", "dmad_lora": "v1", "swap_lora": "v15", "sla_lora": "bf16",
                   "krea_unet": "bf16", "krea_clip": "bf16", "krea_vae": "bf16", "kreareal_unet": "fp8", "kreareal_lora": "v2",
                   "qwen_unet": "bf16", "qwen_clip": "bf16", "qwen_vae": "bf16",
-                  "flux_unet": "fp8", "flux_clip": "bf16", "flux_vae": "bf16",
+                  "flux_unet": "flux3_int8", "flux_clip": "bf16", "flux_vae": "bf16",
                   "seedvr_unet": "3b_fp16", "seedvr_vae": "fp16", "relayvsr_unet": "x2", "relayvsr_vae": "x2"}
 
 # Файлы 3D регистрируются теми же ролями, что и все остальные модели, - только тогда они
