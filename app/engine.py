@@ -595,10 +595,21 @@ class ComfyProcess:
         self.attached = False   # the core was started elsewhere (another copy of the program): we may not kill it
         self.in_job = False     # whether the system will kill this core together with the program
         self._log = None        # handle of the ComfyUI log, closed in stop()
+        self._started_at = 0.0  # when start() launched it: a core that is alive but not answering within
+                                # the boot window is hung, and must not block the restart (see wake_comfy)
 
     @property
     def url(self):
         return f"http://127.0.0.1:{self.port}"
+
+    def responds(self):
+        """The port answers right now. alive() only says the process exists; a hung core exists and
+        stays silent, and that is exactly the state the restart has to catch."""
+        if not self.port:
+            return False
+        with socket.socket() as s:
+            s.settimeout(1)
+            return s.connect_ex(("127.0.0.1", self.port)) == 0
 
     def start(self):
         if self.proc and self.proc.poll() is None:
@@ -631,6 +642,7 @@ class ComfyProcess:
             pass
         self.proc = subprocess.Popen(args, cwd=self.root, stdout=self._log, stderr=subprocess.STDOUT,
                                      creationflags=CREATE_NO_WINDOW, env=local_env(self.root))
+        self._started_at = time.monotonic()
         self.in_job = attach_kill_job(self.proc)   # so the core dies with the program in every case
 
     @staticmethod

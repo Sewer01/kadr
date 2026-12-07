@@ -579,7 +579,15 @@ class CoreMixin:
         if self.config.get("engine") != "managed" or self.comfy_override or self.installer:
             return False
         if self.process and self.process.alive():
-            return False
+            # Живой, но молчащий процесс - это не «работает». Раньше alive() смотрел только на наличие
+            # процесса, и зависшее ядро (порт не отвечает) блокировало перезапуск навсегда: сторож
+            # повторял «всё молчит», а wake_comfy отвечал «уже работает». Не отвечающий порт -
+            # перезапуск; только что запущенному даём время подняться (ComfyUI стартует около минуты).
+            if self.process.responds():
+                return False
+            if not self.process.attached and time.monotonic() - self.process._started_at < 150:
+                return False
+            applog("ядро живёт, но не отвечает - перезапускаю")
         applog("запускаю ComfyUI по просьбе программы")
         self.start_managed()
         return True
